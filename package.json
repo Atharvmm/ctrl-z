@@ -1,0 +1,21 @@
+{
+  "name": "reclaim",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:web": "npm run dev --prefix frontend",
+    "dev:api": "cd backend && ../.venv/bin/uvicorn main:app --reload --port 8000",
+    "test:contracts": "hardhat test",
+    "test:api": "cd backend && ../.venv/bin/pytest -q",
+    "compile": "hardhat compile",
+    "deploy:hedera": "hardhat run scripts/deploy.js --network hederaTestnet",
+    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@openzeppelin/contracts": "^5.2.0",
+    "concurrently": "^9.1.2",
+    "dotenv": "^16.4.7",
+    "hardhat": "^2.26.0"
+  }
+}
