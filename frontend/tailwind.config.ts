@@ -1,7 +1,7 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
-  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
+  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}", "./game/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
@@ -18,6 +18,7 @@ const config: Config = {
       fontFamily: {
         sans: ["var(--font-outfit)", "ui-sans-serif", "system-ui", "sans-serif"],
         serif: ["var(--font-serif)", "ui-serif", "Georgia", "serif"],
+        pixel: ["var(--font-pixel)", "ui-monospace", "monospace"],
       },
       boxShadow: {
         card: "0 1px 0 rgba(20,20,18,0.04), 0 18px 40px -28px rgba(20,20,18,0.45)",

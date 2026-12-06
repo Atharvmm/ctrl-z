@@ -8,6 +8,7 @@ const KEYS = [
   "agent.capabilities",
   "agent.payment.chain",
   "agent.payment.address",
+  "agent.version",
   "agent.fee.bps",
   "agent-context",
   "agent-endpoint[a2a]",

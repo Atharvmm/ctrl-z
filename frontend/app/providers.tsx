@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { WagmiProvider } from "wagmi";
@@ -76,12 +77,18 @@ function PersonaProvider({ children }: { children: React.ReactNode }) {
   return <PersonaContext.Provider value={value}>{children}</PersonaContext.Provider>;
 }
 
+function Frame({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (pathname === "/") return <>{children}</>;
+  return <Shell>{children}</Shell>;
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
         <PersonaProvider>
-          <Shell>{children}</Shell>
+          <Frame>{children}</Frame>
         </PersonaProvider>
       </QueryClientProvider>
     </WagmiProvider>

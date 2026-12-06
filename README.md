@@ -1,21 +1,24 @@
-# RECLAIM
+# RECLAIM: The Lost Economy
 
-Protected payments, and a way to recover a subscription you no longer need.
+Ctrl+Z for spending. Nothing spent should be lost forever.
 
-A customer pays a merchant into escrow. If delivery never arrives, the money comes back. If the purchase was a transferable access pass, an agent can resell the unused term. The pass is what Reclaim Studio checks before it lets anyone in, so the new owner actually receives the product.
+Aurelia is the interface. You make a character, walk the city, and restore it by recovering real eligible value: a late escrow refund, a resale of unused Studio access, and an agent name that has to resolve before anyone trusts it. Costumes and rank never spend. The ledger pages under Account, Checkout, Marketplace, Recovery, Studio, Merchant, and Activity are the same books the city writes to.
 
 ## Demo
 
-The story is already loaded.
+The story is already loaded. The prepared customer is Alice. Lane, Moss, and Bob are simulated buyers, not outside customers.
 
 1. Start the app with `npm run dev`.
-2. Open [http://localhost:3000](http://localhost:3000) and choose **Open Alice's account**.
-3. On **Account**, Alice has 100 HBAR locked for onboarding that is already late, and an Annual Pro pass listed for resale.
-4. Open **Recovery** and run a cycle. Guardian refunds the 100 HBAR. Broker declines 50 and 58, and accepts Bob at 64.
-5. Switch to **Bob** and, on **Marketplace**, pay 64 HBAR. Bob receives the pass. Alice receives 62.72. The broker keeps 1.28.
-6. Open **Studio** as Alice (locked) and as Bob (open).
+2. Open [http://localhost:3000](http://localhost:3000). New game, skip or watch the opening, name a character, enter Aurelia.
+3. Leave the apartment. Walk north into the Vault and authorize Guardian's refund. A HashScan link appears only when Hedera returns a real hash.
+4. The Exchange opens. Let Broker negotiate, then approve the 64 HBAR settlement. Alice loses Studio. Bob gains it.
+5. Agent Headquarters lets Scout resolve `broker.reclaim.eth` and call the endpoint. The screen says whether ENS or the published catalog answered.
+6. Swap Bank quotes ETH to USDC on Sepolia. Without an API key it stays experimental and does not light up.
+7. After the names are awake, the Monolith asks Auditor to read the server. If the pass really moved, the city lights.
 
-Switch among Alice, Bob, and Studio in the header. Studio's desk confirms deliveries and adds products.
+WASD or arrows move. Shift runs. E interacts. I inventory, J journal, M map, Esc pauses. Progress is kept in this browser.
+
+The header on the ledger pages still switches Alice, Bob, and Studio. That switcher is a demo session, not an account system.
 
 ## Run
 

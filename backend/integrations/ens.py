@@ -37,6 +37,7 @@ RECORD_KEYS = (
     "agent.capabilities",
     "agent.payment.chain",
     "agent.payment.address",
+    "agent.version",
     "agent.fee.bps",
     "agent-context",
     "agent-endpoint[a2a]",
@@ -52,6 +53,7 @@ def registry() -> dict[str, dict[str, str]]:
     broker = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
     guardian = "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"
     auditor = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc"
+    scout = "0x23618e81E3f5cdF7f54C3d65f7FBc0aBf5B21E8f"
     return {
         "guardian.reclaim.eth": {
             "description": "Watches protected payments and submits refunds the contract already allows.",
@@ -59,6 +61,7 @@ def registry() -> dict[str, dict[str, str]]:
             "agent.capabilities": "refunds,monitoring",
             "agent.payment.chain": "296",
             "agent.payment.address": guardian,
+            "agent.version": "1",
             "agent.fee.bps": "0",
             "agent-context": "Purchase protection agent. Refunds are permissionless once a deadline passes without delivery.",
             "agent-endpoint[a2a]": _endpoint("/a2a/guardian"),
@@ -70,6 +73,7 @@ def registry() -> dict[str, dict[str, str]]:
             "agent.capabilities": "resale,negotiation",
             "agent.payment.chain": "296",
             "agent.payment.address": broker,
+            "agent.version": "1",
             "agent.fee.bps": "200",
             "agent-context": "Finds buyers for unused access passes and accepts offers at or above the seller's minimum.",
             "agent-endpoint[a2a]": _endpoint("/a2a/broker"),
@@ -81,10 +85,23 @@ def registry() -> dict[str, dict[str, str]]:
             "agent.capabilities": "verification",
             "agent.payment.chain": "296",
             "agent.payment.address": auditor,
+            "agent.version": "1",
             "agent.fee.bps": "0",
             "agent-context": "Reads entitlement ownership, expiry, and whether a pass is locked in a listing.",
             "agent-endpoint[a2a]": _endpoint("/a2a/auditor"),
             "agent-endpoint[web]": _endpoint("/api/agents"),
+        },
+        "scout.reclaim.eth": {
+            "description": "Searches for recoverable access and resolves other agents.",
+            "agent.endpoint": _endpoint("/a2a/scout"),
+            "agent.capabilities": "discovery,ens",
+            "agent.payment.chain": "296",
+            "agent.payment.address": scout,
+            "agent.version": "1",
+            "agent.fee.bps": "0",
+            "agent-context": "Finds unused entitlements and reads ENS text records before an agent is trusted.",
+            "agent-endpoint[a2a]": _endpoint("/a2a/scout"),
+            "agent-endpoint[web]": _endpoint("/api/agents/resolve"),
         },
     }
 

@@ -19,3 +19,13 @@ body {
   background: #d6f25c;
   color: #161714;
 }
+
+.pixel-panel {
+  background: #14231ef2;
+  border: 3px solid #c5fa83;
+  box-shadow: 0 0 0 3px #14231e, 0 0 0 6px #386641;
+}
+
+.fixed { position: fixed; }
+.absolute { position: absolute; }
+.inset-0 { top: 0; right: 0; bottom: 0; left: 0; }
