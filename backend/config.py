@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./reclaim.db"
     public_api_url: str = "http://localhost:8000"
     cors_origins: str = "http://localhost:3000"
+    demo_admin_enabled: bool = True
     auto_agents: bool = False
     agent_interval_seconds: int = 25
 

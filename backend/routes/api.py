@@ -464,6 +464,8 @@ def demo_clock(db: Session = Depends(get_db)):
 
 @router.post("/api/demo/advance")
 def demo_advance(body: AdvanceIn, db: Session = Depends(get_write_db, scope="function")):
+    if not get_settings().demo_admin_enabled:
+        raise HTTPException(403, "Demo administration is disabled.")
     if body.days < 1 or body.days > 365:
         raise HTTPException(400, "Choose between 1 and 365 days.")
     advance(db, body.days * DAY)
@@ -472,6 +474,8 @@ def demo_advance(body: AdvanceIn, db: Session = Depends(get_write_db, scope="fun
 
 @router.post("/api/demo/reset")
 def demo_reset(db: Session = Depends(get_write_db, scope="function")):
+    if not get_settings().demo_admin_enabled:
+        raise HTTPException(403, "Demo administration is disabled.")
     for table in reversed(Base.metadata.sorted_tables):
         db.execute(delete(table))
     db.flush()
