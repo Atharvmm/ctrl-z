@@ -4,11 +4,12 @@ from sqlalchemy.orm import Session
 from clock import now
 from models import Entitlement, Listing, Offer, Product
 from money import format_hbar
+from typing import Optional
 from services.protocol import user_or_404
 from services.rules import remaining_value
 
 
-def plan(db: Session) -> list[dict]:
+def plan(db: Session, listing_id: Optional[int] = None) -> list[dict]:
     current = now(db)
     actions: list[dict] = [
         {
@@ -17,7 +18,10 @@ def plan(db: Session) -> list[dict]:
             "summary": "Resolve the broker before taking offers.",
         }
     ]
-    listings = db.scalars(select(Listing).where(Listing.status == "active")).all()
+    active = select(Listing).where(Listing.status == "active", Listing.expires_at >= current)
+    if listing_id is not None:
+        active = active.where(Listing.id == listing_id)
+    listings = db.scalars(active).all()
     if not listings:
         actions.append(
             {
@@ -52,7 +56,12 @@ def plan(db: Session) -> list[dict]:
                 "summary": f"{len(offers)} open offer{'s' if len(offers) != 1 else ''}.",
             }
         )
-        viable = [offer for offer in offers if int(offer.price_wei) >= int(listing.min_price_wei) and offer.expires_at >= current]
+        viable = [
+            offer for offer in offers
+            if int(offer.price_wei) >= int(listing.min_price_wei)
+            and offer.expires_at >= current
+            and int(user_or_404(db, offer.buyer_id).balance_wei) >= int(offer.price_wei)
+        ]
         best = max(viable, key=lambda offer: int(offer.price_wei), default=None)
         for offer in offers:
             buyer = user_or_404(db, offer.buyer_id)
@@ -85,7 +94,10 @@ def plan(db: Session) -> list[dict]:
                 }
             )
 
-    funded = db.scalars(select(Listing).where(Listing.status == "funded")).all()
+    if listing_id is not None:
+        return actions
+
+    funded = db.scalars(select(Listing).where(Listing.status == "funded", Listing.transfer_confirmed.is_(True))).all()
     for listing in funded:
         actions.append(
             {

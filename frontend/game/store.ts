@@ -12,6 +12,8 @@ import {
 } from "./types";
 
 const KEY = "reclaim.game.v1";
+const SETTINGS_KEY = "reclaim.settings";
+const DEFAULT_SETTINGS = { music: 0.35, sfx: 0.6, muted: false };
 
 export type DialogueChoice = {
   label: string;
@@ -26,10 +28,10 @@ export type Dialogue = {
   choices: DialogueChoice[];
 };
 
-export type ConfirmSpec = {
+export type ConfirmSpec = ({ action: "refund"; purchaseId: number }
+  | { action: "settle"; listingId: number; offerId: number; buyerId: string; price: string; fee: string }) & {
   title: string;
   rows: { label: string; value: string }[];
-  action: "refund" | "settle";
   note: string;
 };
 
@@ -45,9 +47,11 @@ export type ResultSpec = {
 type GameState = {
   phase: "menu" | "cinematic" | "create" | "play";
   save: Save | null;
+  settings: Save["settings"];
   overlay: Overlay;
   hint: string;
   banner: string;
+  pending: boolean;
   dialogue: Dialogue | null;
   confirm: ConfirmSpec | null;
   result: ResultSpec | null;
@@ -83,16 +87,30 @@ function load(): Save | null {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as Save;
+    const data = JSON.parse(raw) as Save;
+    if (!data?.appearance?.name || !data.place || !data.missions) return null;
+    const base = defaultSave({ ...defaultAppearance(), ...data.appearance });
+    return { ...base, ...data, appearance: base.appearance, missions: { ...base.missions, ...data.missions } };
   } catch {
     return null;
   }
 }
 
 function persist(save: Save | null) {
-  if (typeof window === "undefined") return;
-  if (!save) window.localStorage.removeItem(KEY);
-  else window.localStorage.setItem(KEY, JSON.stringify(save));
+  try {
+    if (save) window.localStorage.setItem(KEY, JSON.stringify(save));
+    else window.localStorage.removeItem(KEY);
+  } catch {
+    // Gameplay can continue in memory when storage is unavailable.
+  }
+}
+
+function loadSettings(save: Save | null) {
+  try {
+    return { ...DEFAULT_SETTINGS, ...save?.settings, ...JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || "{}") };
+  } catch {
+    return save?.settings || DEFAULT_SETTINGS;
+  }
 }
 
 function pick<T>(list: T[]) {
@@ -102,9 +120,11 @@ function pick<T>(list: T[]) {
 export const useGame = create<GameState>((set, get) => ({
   phase: "menu",
   save: null,
+  settings: DEFAULT_SETTINGS,
   overlay: null,
   hint: "",
   banner: "",
+  pending: false,
   dialogue: null,
   confirm: null,
   result: null,
@@ -112,8 +132,9 @@ export const useGame = create<GameState>((set, get) => ({
   draft: defaultAppearance(),
   hydrated: false,
   hydrate: () => {
-    bindSettings(() => get().save?.settings || { music: 0.35, sfx: 0.6, muted: false });
-    set({ save: load(), hydrated: true, draft: defaultAppearance() });
+    const save = load();
+    bindSettings(() => get().settings);
+    set({ save, settings: loadSettings(save), hydrated: true, draft: defaultAppearance() });
   },
   setPhase: (phase) => set({ phase, overlay: null }),
   setDraft: (patch) => set({ draft: { ...get().draft, ...patch } }),
@@ -150,7 +171,7 @@ export const useGame = create<GameState>((set, get) => ({
       return "Use 2–16 letters. Spaces, apostrophes, and hyphens are fine.";
     }
     const appearance = { ...get().draft, name };
-    const save = defaultSave(appearance);
+    const save = { ...defaultSave(appearance), settings: get().settings };
     persist(save);
     set({ save, phase: "play", overlay: null });
     return null;
@@ -166,6 +187,9 @@ export const useGame = create<GameState>((set, get) => ({
     if (!save) return;
     const next = structuredClone(save);
     recipe(next);
+    if (Object.keys(next.appearance).every((key) => next.appearance[key as keyof Appearance] === save.appearance[key as keyof Appearance])) {
+      next.appearance = save.appearance;
+    }
     persist(next);
     set({ save: next });
   },
@@ -228,9 +252,14 @@ export const useGame = create<GameState>((set, get) => ({
   },
   movePlace: (place) => get().patch((next) => { next.place = place; }),
   setSettings: (patch) => {
-    get().patch((next) => {
-      next.settings = { ...next.settings, ...patch };
-    });
+    const settings = { ...get().settings, ...patch };
+    set({ settings });
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // The current session still uses these settings.
+    }
+    get().patch((next) => { next.settings = settings; });
   },
   wipe: () => {
     persist(null);

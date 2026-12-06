@@ -131,3 +131,68 @@ def listing_offers(db, listing_id):
     from models import Offer
 
     return db.query(Offer).filter(Offer.listing_id == listing_id).all()
+
+
+def test_campaign_negotiate_then_authorize_exact_terms(db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+    from main import app
+
+    listing_id = db.scalar(select(Listing.id))
+    purchase_id = db.scalar(select(Purchase.id).where(Purchase.status == "funded"))
+
+    with TestClient(app) as client:
+        listing_url = f"/api/listings/{listing_id}"
+        refund_url = f"/api/purchases/{purchase_id}/refund"
+        assert client.post(refund_url, json={"user_id": "bob"}).status_code == 403
+        assert client.post(f"{listing_url}/negotiate", json={"user_id": "bob", "min_price": "60"}).status_code == 403
+        assert client.post(f"{listing_url}/negotiate", json={"user_id": "alice", "min_price": "NaN"}).status_code == 400
+        no_bid = client.post(f"{listing_url}/negotiate", json={"user_id": "alice", "min_price": "65"}).json()
+        assert no_bid["status"] == "active"
+        assert no_bid["minPrice"] == "65.00"
+        accepted = client.post(f"{listing_url}/negotiate", json={"user_id": "alice", "min_price": "60"}).json()
+        assert accepted["buyerId"] == "bob"
+        assert (accepted["price"], accepted["fee"], accepted["proceeds"]) == ("64.00", "1.28", "62.72")
+        purchases = client.get("/api/purchases?user_id=alice").json()
+        assert next(item for item in purchases if item["id"] == purchase_id)["status"] == "funded"
+
+        body = {"user_id": "bob", "offer_id": accepted["acceptedOfferId"], "sale_price": "64.00", "broker_fee": "1.28"}
+        assert client.post(f"{listing_url}/buy", json={**body, "broker_fee": "1.00"}).status_code == 409
+        assert client.post(f"{listing_url}/buy", json={**body, "offer_id": accepted["acceptedOfferId"] + 1}).status_code == 409
+        assert client.post("/api/studio/draft", json={"user_id": "bob", "prompt": "Test draft"}).status_code == 403
+
+        requests = [(refund_url, {"user_id": "alice"})] * 2 + [(f"{listing_url}/buy", body)] * 2
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda request: client.post(request[0], json=request[1]), requests))
+        assert [response.status_code for response in results] == [200] * 4
+        assert client.post("/api/studio/draft", json={"user_id": "alice", "prompt": "Test draft"}).status_code == 403
+        assert client.post("/api/studio/draft", json={"user_id": "bob", "prompt": "Test draft"}).status_code == 200
+        balances = {item["id"]: item["balance"] for item in client.get("/api/users").json()}
+        assert (balances["alice"], balances["bob"], balances["broker"]) == ("242.72", "136.00", "1.28")
+        actions = [row["action"] for row in client.get("/api/activity").json()]
+        assert actions.count("claim_timeout_refund") == actions.count("settle_resale") == 1
+
+
+def test_unconfirmed_hedera_refund_preserves_local_money(db, monkeypatch):
+    from config import get_settings
+    from integrations import hedera
+    from services.protocol import claim_timeout_refund
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "chain_mode", "hedera")
+    monkeypatch.setattr(settings, "escrow_contract_address", "configured")
+    monkeypatch.setattr(settings, "agent_private_key", "configured")
+    monkeypatch.setattr(settings, "hedera_refund_purchase_id", 25)
+    monkeypatch.setattr(settings, "hedera_refund_customer", "configured")
+    monkeypatch.setattr(settings, "hedera_refund_merchant", "configured")
+
+    def no_receipt(*args):
+        raise TimeoutError("The receipt is still pending")
+
+    monkeypatch.setattr(hedera, "submit_refund", no_receipt)
+    purchase = db.scalar(select(Purchase).where(Purchase.status == "funded"))
+    with pytest.raises(ProtocolError, match="has not confirmed"):
+        claim_timeout_refund(db, purchase_id=purchase.id, actor_id="alice")
+    assert purchase.status == "funded"
+    assert format_hbar(db.get(User, "alice").balance_wei) == "80.00"

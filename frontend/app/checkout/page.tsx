@@ -80,7 +80,7 @@ export default function CheckoutPage() {
           <Panel>
             <p className="text-xs uppercase tracking-[0.16em] text-muted">Conditions</p>
             <ul className="mt-4 space-y-3 text-sm leading-relaxed">
-              <li>Amount locked: <span className="num font-medium">{product.price} HBAR</span> on Hedera.</li>
+              <li>Amount locked: <span className="num font-medium">{product.price} HBAR</span> in the demo ledger.</li>
               <li>Delivery window: {product.deliveryDays} day{product.deliveryDays === 1 ? "" : "s"}.</li>
               <li>{product.autoFulfill ? "Access is issued as soon as the payment locks." : "The merchant confirms delivery before they are paid."}</li>
               <li>{product.transferable ? "The pass can be resold later." : "This purchase is not transferable."}</li>
@@ -100,7 +100,7 @@ export default function CheckoutPage() {
               </Button>
             )}
             <p className="mt-4 text-xs leading-relaxed text-muted">
-              This checkout uses the settlement coordinator, which enforces the same rules as PurchaseEscrow. A deployed testnet contract is used when its address is configured.
+              This checkout uses the local demo ledger and the PurchaseEscrow rules.
             </p>
           </Panel>
         ) : null}
@@ -192,11 +192,11 @@ function SwapPanel() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs uppercase tracking-[0.16em] text-muted">Another currency</p>
-          <h2 className="mt-2 font-serif text-3xl">Convert on Sepolia, then pay there.</h2>
+          <h2 className="mt-2 font-serif text-3xl">Convert ETH to USDC on Sepolia.</h2>
         </div>
       </div>
       <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted">
-        Uniswap does not settle Hedera balances. This route quotes ETH into USDC on Sepolia. A purchase uses one network, so a Sepolia payment funds the Sepolia escrow rather than the Hedera one.
+        This conversion runs separately from protected checkout. It uses Sepolia ETH and returns Sepolia USDC to the connected wallet.
       </p>
       <div className="mt-5 grid gap-4 md:grid-cols-[1fr_140px_auto] md:items-end">
         <Field label="You pay (ETH)">

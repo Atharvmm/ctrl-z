@@ -69,6 +69,6 @@ export function escrowAddress() {
 }
 
 export function hashscan(tx: string | null) {
-  if (!tx || !tx.startsWith("0x")) return null;
+  if (!tx || !/^0x[0-9a-f]{64}$/i.test(tx)) return null;
   return `https://hashscan.io/testnet/transaction/${tx}`;
 }

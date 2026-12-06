@@ -34,6 +34,16 @@ ESCROW_ABI = [
         ],
     },
     {
+        "name": "RefundClaimed",
+        "type": "event",
+        "anonymous": False,
+        "inputs": [
+            {"name": "id", "type": "uint256", "indexed": True},
+            {"name": "customer", "type": "address", "indexed": True},
+            {"name": "amount", "type": "uint256", "indexed": False},
+        ],
+    },
+    {
         "name": "claimTimeoutRefund",
         "type": "function",
         "stateMutability": "nonpayable",
@@ -67,8 +77,8 @@ def _escrow(w3: Web3):
 
 def read_purchase(purchase_id: int) -> dict:
     w3 = _w3()
-    if not w3.is_connected():
-        raise ConnectionError("Hedera RPC is unreachable.")
+    if w3.eth.chain_id != 296:
+        raise RuntimeError("Expected Hedera testnet.")
     purchase = _escrow(w3).functions.getPurchase(purchase_id).call()
     return {
         "source": "hedera",
@@ -83,17 +93,31 @@ def read_purchase(purchase_id: int) -> dict:
     }
 
 
-def submit_refund(purchase_id: int) -> str:
+def submit_refund(purchase_id: int, customer: str, merchant: str, amount: int, product_ref: str) -> str:
     settings = get_settings()
     if not settings.agent_private_key:
         raise RuntimeError("AGENT_PRIVATE_KEY is not set.")
     w3 = _w3()
     account = w3.eth.account.from_key(settings.agent_private_key)
     contract = _escrow(w3)
+    if w3.eth.chain_id != 296:
+        raise RuntimeError("Expected Hedera testnet.")
+    purchase = contract.functions.getPurchase(purchase_id).call()
+    if (purchase[0].lower(), purchase[1].lower(), purchase[2], purchase[9]) != (
+        customer.lower(), merchant.lower(), amount, product_ref
+    ):
+        raise RuntimeError("The chain payment does not match this ledger entry.")
+    if STATUS.get(purchase[8]) == "refunded":
+        events = contract.events.RefundClaimed().get_logs(
+            from_block=0, to_block="latest", argument_filters={"id": purchase_id}
+        )
+        if events:
+            return Web3.to_hex(events[-1]["transactionHash"])
+        raise RuntimeError("The refund exists but its receipt is unavailable.")
     tx = contract.functions.claimTimeoutRefund(purchase_id).build_transaction(
         {
             "from": account.address,
-            "nonce": w3.eth.get_transaction_count(account.address),
+            "nonce": w3.eth.get_transaction_count(account.address, "pending"),
             "chainId": 296,
             "gas": 400_000,
             "gasPrice": w3.eth.gas_price,
@@ -102,4 +126,10 @@ def submit_refund(purchase_id: int) -> str:
     signed = account.sign_transaction(tx)
     raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
     sent = w3.eth.send_raw_transaction(raw)
-    return sent.hex()
+    receipt = w3.eth.wait_for_transaction_receipt(sent, timeout=25)
+    if receipt["status"] != 1:
+        raise RuntimeError("The refund reverted.")
+    events = contract.events.RefundClaimed().process_receipt(receipt)
+    if not any(event["args"]["id"] == purchase_id for event in events):
+        raise RuntimeError("The receipt did not record this refund.")
+    return Web3.to_hex(sent)

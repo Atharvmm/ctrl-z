@@ -4,10 +4,11 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 export class ApiError extends Error {}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(path.startsWith("https://") ? path : `${API_URL}${path}`, {
+    signal: AbortSignal.timeout(45_000),
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(init?.headers || {}),
     },
     cache: "no-store",

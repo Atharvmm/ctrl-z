@@ -69,6 +69,9 @@ export type Listing = {
   remaining: string;
   originalPrice: string | null;
   transferConfirmed: boolean;
+  acceptedOfferId: number | null;
+  fee: string;
+  proceeds: string;
   offers: Offer[];
 };
 
@@ -149,6 +152,7 @@ export type QuoteResponse = {
 export type Health = {
   ok: boolean;
   chainMode: string;
+  refundWallet: string | null;
   uniswap: boolean;
   gemini: boolean;
   ensChainId: number;

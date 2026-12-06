@@ -2,7 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: Outfit;
+  src: url("/fonts/outfit.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  src: url("/fonts/instrument-serif.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Press Start 2P";
+  src: url("/fonts/press-start-2p.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
 :root {
+  --font-outfit: Outfit;
+  --font-serif: "Instrument Serif";
+  --font-pixel: "Press Start 2P";
   color-scheme: light;
 }
 
@@ -29,3 +53,60 @@ body {
 .fixed { position: fixed; }
 .absolute { position: absolute; }
 .inset-0 { top: 0; right: 0; bottom: 0; left: 0; }
+
+.game-title {
+  background: linear-gradient(90deg, #07140fee 0%, #07140faf 34%, #07140f36 70%),
+    linear-gradient(0deg, #07140fd9, transparent 40%);
+}
+
+.game-title-card {
+  background-color: #14231ef2;
+}
+
+.game-touch {
+  display: none;
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .game-touch { display: flex; }
+}
+
+.game-stick {
+  border: 1px solid #c5fa8380;
+  background: radial-gradient(circle, #203a32dd 0 44%, #14231ee6 45%);
+  box-shadow: inset 0 0 0 5px #f7f5e914;
+}
+
+.game-stick-thumb {
+  background: #c5fa83b3;
+  box-shadow: 0 2px 0 #07110e, inset 0 0 0 4px #14231e44;
+}
+
+.game-map {
+  background: linear-gradient(0deg, transparent 53%, #687b6a 53% 58%, transparent 58%),
+    linear-gradient(90deg, transparent 46%, #687b6a 46% 50%, transparent 50%), #243d32;
+}
+
+.pixel-panel button:focus-visible,
+.game-title button:focus-visible {
+  outline: 2px solid #f7f5e9;
+  outline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+  .game-touch { bottom: 5.75rem; }
+  .game-stick { width: 5rem; height: 5rem; }
+}
+
+.game-portrait { image-rendering: pixelated; }
+
+.avatar-preview {
+  background: radial-gradient(ellipse at 50% 52%, #52675d, #30473d 75%);
+  border: 1px solid #648074;
+  image-rendering: pixelated;
+}
+
+.avatar-swatch:focus-visible {
+  outline: 2px solid #f7f5e9 !important;
+  outline-offset: 2px;
+}

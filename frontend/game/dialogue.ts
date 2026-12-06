@@ -57,7 +57,7 @@ function broker(name: string, save: Save): Dialogue {
   if (save.missions.broker) {
     return {
       speaker: "Broker",
-      text: `The pass changed hands, ${name}. Alice no longer opens Studio. Bob does. Lane, Moss, and Bob were simulated buyers in the prepared ledger, not outside customers.`,
+      text: `The pass changed hands, ${name}. Alice no longer opens Studio. The buyer can now use it.`,
       choices: [
         { label: "Check Studio", action: "studio" },
         { label: "Leave", action: "close" },
@@ -66,10 +66,9 @@ function broker(name: string, save: Save): Dialogue {
   }
   return {
     speaker: "Broker",
-    text: `${name}, Alice holds Annual Pro. Price 120 HBAR, term 12 months, about 4 months used, the rest still live. The listing minimum is 60 HBAR. I will refuse anything under it. Three simulated buyers are already bidding: 50, 58, and 64.`,
+    text: `${name}, Alice holds Annual Pro. Price 120 HBAR, term 12 months, about 4 months used, the rest still live. Set your minimum, review the simulated bids, and approve the accepted offer before I move your pass.`,
     choices: [
-      { label: "Negotiate", action: "run-broker" },
-      { label: "Approve the settlement", action: "confirm-settle" },
+      { label: "Review offers", action: "broker" },
       { label: "Hold", action: "close" },
     ],
   };

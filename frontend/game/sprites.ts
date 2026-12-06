@@ -11,6 +11,57 @@ function box(ctx: Ctx, x: number, y: number, w: number, h: number, color: string
   ctx.fillRect(x, y, w, h);
 }
 
+function drawShoe(ctx: Ctx, style: number, color: string, x: number, y: number, side = false) {
+  const width = side ? 4 : 3;
+  if (style === 1) {
+    box(ctx, x, y - 2, width, 4, color);
+    box(ctx, x, y - 1, width, 1, "#4d615b");
+  } else if (style === 2) {
+    box(ctx, x, y, width + 1, 2, color);
+    box(ctx, x + 1, y, 1, 1, "#d4a853");
+  } else {
+    box(ctx, x, y, width, 2, color);
+    box(ctx, x, y + 1, width, 1, style === 3 ? "#c5fa83" : "#c8c9b9");
+  }
+}
+
+function drawOutfitDetails(ctx: Ctx, app: Appearance, x: number, y: number, facing: "front" | "side" | "back") {
+  const center = facing === "side" ? x + 7 : x + 8;
+  switch (app.outfit) {
+    case 0: // Streetwear
+      box(ctx, center - 2, y + 15, 4, 1, "#80b9d8");
+      break;
+    case 1: // Hoodie
+      box(ctx, center - 2, y + 11, 4, 2, "#263b33");
+      box(ctx, center - 1, y + 14, 3, 2, "#52675b");
+      break;
+    case 2: // Explorer
+      box(ctx, center - 2, y + 12, 1, 4, "#d4a853");
+      box(ctx, center + 1, y + 12, 1, 4, "#d4a853");
+      break;
+    case 3: // Suit
+      box(ctx, center - 1, y + 12, 2, 4, "#f7f5e9");
+      box(ctx, center, y + 13, 1, 2, "#8873b5");
+      break;
+    case 4: // Jacket
+      box(ctx, center - 2, y + 12, 2, 1, "#c5fa83");
+      box(ctx, center, y + 12, 1, 4, "#263b33");
+      break;
+    case 5: // T-shirt
+      box(ctx, center - 2, y + 11, 4, 1, "#f7f5e9");
+      box(ctx, center - 1, y + 13, 2, 2, "#c45c26");
+      break;
+    case 6: // Cargo
+      box(ctx, center - 2, y + 15, 4, 1, "#6b5337");
+      box(ctx, center + 1, y + 17, 2, 2, "#9a8057");
+      break;
+    case 7: // Uniform
+      box(ctx, center - 2, y + 12, 4, 1, "#c5fa83");
+      box(ctx, center + 1, y + 14, 1, 2, "#80b9d8");
+      break;
+  }
+}
+
 function drawDown(ctx: Ctx, app: Appearance, frame: number, ox: number, oy: number) {
   const skin = SKIN[app.skin] || SKIN[0];
   const hair = HAIR_COLORS[app.hairColor] || HAIR_COLORS[0];
@@ -23,21 +74,13 @@ function drawDown(ctx: Ctx, app: Appearance, frame: number, ox: number, oy: numb
   const shoulder = 10 - narrow;
 
   box(ctx, ox + 4, oy + 22, 8, 1, "rgba(0,0,0,0.35)");
-  box(ctx, ox + 4 + step, oy + 20, 3, app.shoes === 1 ? 3 : 2, shoe);
-  box(ctx, ox + 9 - step, oy + 20, 3, app.shoes === 1 ? 3 : 2, shoe);
-  if (app.shoes === 3) {
-    box(ctx, ox + 4 + step, oy + 20, 3, 1, "#c5fa83");
-    box(ctx, ox + 9 - step, oy + 20, 3, 1, "#c5fa83");
-  }
   box(ctx, ox + 5, oy + 16, 2, 4, pants);
   box(ctx, ox + 9, oy + 16, 2, 4, pants);
+  drawShoe(ctx, app.shoes, shoe, ox + 4 + step, oy + 20);
+  drawShoe(ctx, app.shoes, shoe, ox + 9 - step, oy + 20);
   box(ctx, ox + (16 - shoulder) / 2, oy + 11, shoulder, 6, top);
   if (app.outfit === 1 || app.outfit === 4) box(ctx, ox + 3, oy + 11, 2, 4, top);
-  if (app.outfit === 3) {
-    box(ctx, ox + 7, oy + 12, 2, 5, "#f7f5e9");
-    box(ctx, ox + 7, oy + 16, 2, 1, "#d4a853");
-  }
-  if (app.outfit === 7) box(ctx, ox + 6, oy + 12, 4, 1, "#c5fa83");
+  drawOutfitDetails(ctx, app, ox, oy, "front");
   if (app.accessory === 2) box(ctx, ox + 6, oy + 12, 4, 1, "#d4a853");
   if (app.accessory === 3) box(ctx, ox + 4, oy + 11, 8, 2, "#8873b5");
   if (app.accessory === 5) box(ctx, ox + 3, oy + 14, 2, 1, "#d4a853");
@@ -49,23 +92,34 @@ function drawDown(ctx: Ctx, app: Appearance, frame: number, ox: number, oy: numb
 
   box(ctx, ox + 6, oy + 9, 4, 2, skin);
   box(ctx, ox + 4, oy + 4, 8, 6, skin);
-  box(ctx, ox + 5, oy + 6, 2, 2, eye);
-  box(ctx, ox + 9, oy + 6, 2, 2, eye);
-  box(ctx, ox + 6, oy + 6, 1, 1, "#f7f5e9");
-  box(ctx, ox + 10, oy + 6, 1, 1, "#f7f5e9");
-  const mouth = app.expression === 1 ? "#c45c26" : app.expression === 2 ? "#14231e" : "#a86b55";
-  box(ctx, ox + (app.expression === 1 ? 6 : 7), oy + 8, app.expression === 1 ? 4 : 2, 1, mouth);
-  if (app.brows > 0) {
-    box(ctx, ox + 5, oy + 5, 2, 1, hair);
-    box(ctx, ox + 9, oy + 5, 2, 1, hair);
-  }
-
   drawHair(ctx, app, hair, ox, oy, "down");
+  box(ctx, ox + 5, oy + 7, 2, 2, eye);
+  box(ctx, ox + 9, oy + 7, 2, 2, eye);
+  box(ctx, ox + 6, oy + 7, 1, 1, "#f7f5e9");
+  box(ctx, ox + 10, oy + 7, 1, 1, "#f7f5e9");
+  if (app.brows === 0) {
+    box(ctx, ox + 6, oy + 6, 1, 1, "#6b4938");
+    box(ctx, ox + 9, oy + 6, 1, 1, "#6b4938");
+  } else if (app.brows === 1) {
+    box(ctx, ox + 5, oy + 6, 3, 1, "#342620");
+    box(ctx, ox + 8, oy + 6, 3, 1, "#342620");
+  } else {
+    box(ctx, ox + 5, oy + 5, 2, 1, "#5b392d");
+    box(ctx, ox + 9, oy + 5, 2, 1, "#5b392d");
+    box(ctx, ox + 7, oy + 6, 1, 1, "#5b392d");
+    box(ctx, ox + 8, oy + 6, 1, 1, "#5b392d");
+  }
+  const mouth = app.expression === 1 ? "#a44934" : app.expression === 2 ? "#14231e" : "#805948";
+  box(ctx, ox + 7, oy + 9, 2, 1, mouth);
+  if (app.expression === 1) box(ctx, ox + 6, oy + 10, 4, 1, mouth);
+  if (app.expression === 2) box(ctx, ox + 9, oy + 9, 1, 1, mouth);
   drawFaceExtra(ctx, app, hair, ox, oy);
   drawHeadgear(ctx, app, ox, oy, "down");
   if (app.accessory === 1) {
-    box(ctx, ox + 2, oy + 12, 2, 4, "#386641");
-    box(ctx, ox + 12, oy + 12, 2, 4, "#386641");
+    box(ctx, ox + 2, oy + 12, 2, 4, "#263c36");
+    box(ctx, ox + 12, oy + 12, 2, 4, "#263c36");
+    box(ctx, ox + 2, oy + 14, 1, 1, "#c5fa83");
+    box(ctx, ox + 13, oy + 14, 1, 1, "#c5fa83");
   }
 }
 
@@ -78,17 +132,29 @@ function drawSide(ctx: Ctx, app: Appearance, frame: number, ox: number, oy: numb
   const eye = EYE_COLORS[app.eyes] || EYE_COLORS[0];
   const step = frame === 0 ? 0 : frame === 1 ? -1 : 1;
   box(ctx, ox + 5, oy + 22, 6, 1, "rgba(0,0,0,0.35)");
-  box(ctx, ox + 6, oy + 20 + (step < 0 ? 0 : 0), 4, 2, shoe);
-  box(ctx, ox + 7, oy + 19, 2, 2, shoe);
-  box(ctx, ox + 6, oy + 15, 3, 5, pants);
-  box(ctx, ox + 5, oy + 11, 5, 5, top);
+  box(ctx, ox + 5 - step, oy + 16, 2, 4, pants);
+  box(ctx, ox + 7 + step, oy + 16, 2, 4, pants);
+  drawShoe(ctx, app.shoes, shoe, ox + 5 - step, oy + 20, true);
+  drawShoe(ctx, app.shoes, shoe, ox + 7 + step, oy + 20, true);
+  box(ctx, ox + 5, oy + 11, app.gender === "female" ? 5 : 6, 5, top);
+  drawOutfitDetails(ctx, app, ox, oy, "side");
   box(ctx, ox + 6, oy + 9, 3, 2, skin);
   box(ctx, ox + 5, oy + 4, 6, 6, skin);
   box(ctx, ox + 8, oy + 6, 2, 2, eye);
   box(ctx, ox + 9, oy + 6, 1, 1, "#f7f5e9");
-  drawHair(ctx, app, hair, ox + 1, oy, "side");
+  drawHair(ctx, app, hair, ox, oy, "side");
+  if (app.facialHair >= 2) box(ctx, ox + 9, oy + 8, 2, app.facialHair >= 3 ? 2 : 1, hair);
   drawHeadgear(ctx, app, ox, oy, "side");
-  if (app.accessory === 1) box(ctx, ox + 3, oy + 12, 3, 5, "#386641");
+  if (app.accessory === 1) {
+    box(ctx, ox + 2, oy + 12, 4, 5, "#386641");
+    box(ctx, ox + 2, oy + 13, 3, 1, "#c5fa83");
+  }
+  if (app.accessory === 2) box(ctx, ox + 9, oy + 11, 2, 1, "#d4a853");
+  if (app.accessory === 3) box(ctx, ox + 4, oy + 11, 7, 2, "#8873b5");
+  if (app.accessory === 4) box(ctx, ox + 5, oy + 8, 1, 1, "#d4a853");
+  if (app.accessory === 5) box(ctx, ox + 8, oy + 15, 2, 1, "#d4a853");
+  if (app.accessory === 6) box(ctx, ox + 8, oy + 15, 2, 2, "#303b3b");
+  if (app.accessory === 7) box(ctx, ox + 5, oy + 13, 4, 3, "#d4a853");
 }
 
 function drawUp(ctx: Ctx, app: Appearance, frame: number, ox: number, oy: number) {
@@ -99,15 +165,30 @@ function drawUp(ctx: Ctx, app: Appearance, frame: number, ox: number, oy: number
   const shoe = SHOE_COLORS[app.shoeColor] || SHOE_COLORS[0];
   const step = frame === 1 ? -1 : frame === 2 ? 1 : 0;
   box(ctx, ox + 4, oy + 22, 8, 1, "rgba(0,0,0,0.35)");
-  box(ctx, ox + 4 + step, oy + 20, 3, 2, shoe);
-  box(ctx, ox + 9 - step, oy + 20, 3, 2, shoe);
   box(ctx, ox + 5, oy + 16, 2, 4, pants);
   box(ctx, ox + 9, oy + 16, 2, 4, pants);
-  box(ctx, ox + 3, oy + 11, 10, 6, top);
+  drawShoe(ctx, app.shoes, shoe, ox + 4 + step, oy + 20);
+  drawShoe(ctx, app.shoes, shoe, ox + 9 - step, oy + 20);
+  box(ctx, ox + 3, oy + 11, app.gender === "female" ? 9 : 10, 6, top);
+  drawOutfitDetails(ctx, app, ox, oy, "back");
   box(ctx, ox + 6, oy + 9, 4, 2, skin);
   box(ctx, ox + 4, oy + 3, 8, 7, hair);
-  if (app.hair === 5) box(ctx, ox + 5, oy + 4, 6, 4, skin);
+  if (app.hair === 1) box(ctx, ox + 8, oy + 2, 5, 2, hair);
+  if (app.hair === 2) {
+    box(ctx, ox + 5, oy + 2, 3, 2, hair);
+    box(ctx, ox + 3, oy + 5, 2, 3, hair);
+  }
+  if (app.hair === 5) box(ctx, ox + 5, oy + 5, 6, 4, skin);
+  if (app.hair === 6) {
+    box(ctx, ox + 4, oy + 2, 2, 3, hair);
+    box(ctx, ox + 10, oy + 1, 2, 4, hair);
+  }
+  if (app.hair === 7) box(ctx, ox + 4, oy + 7, 3, 2, skin);
+  if (app.hair === 3) box(ctx, ox + 4, oy + 8, 8, 5, hair);
+  if (app.hair === 4) box(ctx, ox + 7, oy + 8, 3, 6, hair);
+  if (app.accessory === 3) box(ctx, ox + 4, oy + 11, 8, 2, "#8873b5");
   if (app.accessory === 1 || app.accessory === 7) box(ctx, ox + 4, oy + 12, 8, 5, app.accessory === 1 ? "#386641" : "#d4a853");
+  if (app.accessory === 1) box(ctx, ox + 5, oy + 14, 6, 2, "#c5fa83");
   drawHeadgear(ctx, app, ox, oy, "up");
 }
 
@@ -145,12 +226,20 @@ function skinTone(app: Appearance) {
 }
 
 function drawFaceExtra(ctx: Ctx, app: Appearance, hair: string, ox: number, oy: number) {
-  if (app.facialHair === 1) box(ctx, ox + 5, oy + 8, 6, 1, "rgba(20,20,20,0.35)");
-  if (app.facialHair === 2 || app.facialHair === 4) box(ctx, ox + 6, oy + 8, 4, 1, hair);
-  if (app.facialHair === 3 || app.facialHair === 4) box(ctx, ox + 5, oy + 9, 6, 2, hair);
+  if (app.facialHair === 1) {
+    box(ctx, ox + 5, oy + 9, 1, 1, "#71534a");
+    box(ctx, ox + 10, oy + 9, 1, 1, "#71534a");
+    box(ctx, ox + 7, oy + 10, 2, 1, "#71534a");
+  }
+  if (app.facialHair === 2 || app.facialHair === 4) {
+    box(ctx, ox + 5, oy + 9, 2, 1, hair);
+    box(ctx, ox + 9, oy + 9, 2, 1, hair);
+  }
+  if (app.facialHair === 3) box(ctx, ox + 6, oy + 10, 4, 1, hair);
+  if (app.facialHair === 4) box(ctx, ox + 5, oy + 10, 6, 2, hair);
   if (app.accessory === 4) {
-    box(ctx, ox + 3, oy + 7, 1, 1, "#d4a853");
-    box(ctx, ox + 12, oy + 7, 1, 1, "#d4a853");
+    box(ctx, ox + 3, oy + 7, 1, 1, "#f7e0a0");
+    box(ctx, ox + 12, oy + 7, 1, 1, "#f7e0a0");
   }
 }
 
@@ -183,13 +272,15 @@ function drawHeadgear(ctx: Ctx, app: Appearance, ox: number, oy: number, dir: "d
     box(ctx, ox + 8, oy + 0, 1, 2, "#d4a853");
     box(ctx, ox + 11, oy + 0, 1, 2, "#d4a853");
   }
-  if (app.eyewear === 1 && dir !== "up") box(ctx, ox + 4, oy + 6, 8, 2, "#14231e");
-  if (app.eyewear === 2 && dir !== "up") {
-    box(ctx, ox + 4, oy + 6, 3, 3, "rgba(128,185,216,0.8)");
-    box(ctx, ox + 9, oy + 6, 3, 3, "rgba(128,185,216,0.8)");
+  if (dir === "up" || !app.eyewear) return;
+  const lensY = oy + (dir === "down" ? 7 : 6);
+  if (app.eyewear === 1) box(ctx, ox + 4, lensY, 8, 2, "#14231e");
+  if (app.eyewear === 2) {
+    box(ctx, ox + 4, lensY, 3, 2, "rgba(128,185,216,0.8)");
+    box(ctx, ox + 9, lensY, 3, 2, "rgba(128,185,216,0.8)");
   }
-  if (app.eyewear === 3 && dir !== "up") box(ctx, ox + 4, oy + 6, 8, 2, "rgba(20,35,30,0.55)");
-  if (app.eyewear === 4 && dir !== "up") box(ctx, ox + 4, oy + 5, 8, 3, "rgba(136,115,181,0.85)");
+  if (app.eyewear === 3) box(ctx, ox + 4, lensY, 8, 2, "rgba(20,35,30,0.55)");
+  if (app.eyewear === 4) box(ctx, ox + 4, lensY - 1, 8, 3, "rgba(136,115,181,0.85)");
 }
 
 export function paintCharacter(ctx: Ctx, app: Appearance, dir: Facing, frame: number, ox: number, oy: number) {
@@ -275,6 +366,29 @@ export function installHero(scene: Phaser.Scene, app: Appearance) {
       frameRate: 1,
     });
   });
+}
+
+const PORTRAIT_COLORS: Record<string, string> = {
+  Guardian: "#79b295", Broker: "#d4a853", Scout: "#80b9d8", Auditor: "#afa2dd",
+};
+
+export function paintAgentPortrait(canvas: HTMLCanvasElement, agent: string) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const accent = PORTRAIT_COLORS[agent] || "#c5fa83";
+  ctx.clearRect(0, 0, 32, 32);
+  box(ctx, 0, 0, 32, 32, "#152720");
+  for (let line = 3; line < 30; line += 4) box(ctx, 2, line, 28, 1, "#254139");
+  box(ctx, 5, 26, 22, 6, "#334d48");
+  box(ctx, 11, 22, 10, 8, "#10271e");
+  box(ctx, 6, 10, 20, 11, "#364e49");
+  box(ctx, 9, 6, 14, 17, accent);
+  box(ctx, 12, 4, 8, 2, accent);
+  box(ctx, 9, 12, 14, 6, "#10201c");
+  box(ctx, 11, 14, 3, 2, "#e5fbbf");
+  box(ctx, 18, 14, 3, 2, "#e5fbbf");
+  box(ctx, 13, 21, 6, 1, "#3f5b4e");
+  box(ctx, 14, 27, 4, 3, accent);
 }
 
 export function ensureWorldTextures(scene: Phaser.Scene) {

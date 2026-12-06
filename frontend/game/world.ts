@@ -21,13 +21,13 @@ export type Building = {
 export const BUILDINGS: Building[] = [
   { id: "apartment", name: "Apartment", x: 2, y: 18, w: 8, h: 6, door: { x: 5, y: 24 }, color: 0xc4a574, need: null, npc: "home" },
   { id: "clothier", name: "Clothier", x: 2, y: 4, w: 7, h: 5, door: { x: 5, y: 9 }, color: 0xc5fa83, need: null, npc: "tailor" },
-  { id: "barber", name: "Barbershop", x: 11, y: 4, w: 6, h: 5, door: { x: 13, y: 9 }, color: 0xd4a853, need: null, npc: "barber" },
+  { id: "barber", name: "Barbershop", x: 11, y: 4, w: 5, h: 5, door: { x: 13, y: 9 }, color: 0xd4a853, need: null, npc: "barber" },
   { id: "vault", name: "The Vault", x: 16, y: 3, w: 12, h: 6, door: { x: 21, y: 9 }, color: 0x386641, need: null, npc: "guardian" },
-  { id: "monolith", name: "The Monolith", x: 28, y: 0, w: 8, h: 3, door: { x: 31, y: 3 }, color: 0x303b3b, need: "ens", npc: "auditor" },
+  { id: "monolith", name: "The Monolith", x: 28, y: 1, w: 6, h: 5, door: { x: 31, y: 6 }, color: 0x303b3b, need: "ens", npc: "auditor" },
   { id: "hq", name: "Agent Headquarters", x: 34, y: 3, w: 12, h: 6, door: { x: 39, y: 9 }, color: 0x8873b5, need: "broker", npc: "scout" },
-  { id: "exchange", name: "The Exchange", x: 34, y: 18, w: 12, h: 6, door: { x: 39, y: 17 }, color: 0xd4a853, need: "guardian", npc: "broker" },
-  { id: "swap", name: "Swap Bank", x: 34, y: 27, w: 12, h: 6, door: { x: 39, y: 26 }, color: 0x80b9d8, need: null, npc: "teller" },
-  { id: "studio", name: "RECLAIM Studio", x: 4, y: 27, w: 12, h: 6, door: { x: 9, y: 26 }, color: 0x80b9d8, need: null, npc: "studio" },
+  { id: "exchange", name: "The Exchange", x: 34, y: 18, w: 12, h: 6, door: { x: 39, y: 24 }, color: 0xd4a853, need: "guardian", npc: "broker" },
+  { id: "swap", name: "Swap Bank", x: 34, y: 27, w: 12, h: 6, door: { x: 39, y: 33 }, color: 0x80b9d8, need: null, npc: "teller" },
+  { id: "studio", name: "RECLAIM Studio", x: 4, y: 27, w: 12, h: 6, door: { x: 9, y: 33 }, color: 0x80b9d8, need: null, npc: "studio" },
 ];
 
 export type TileKind = "grass" | "dark" | "road" | "plaza" | "water";
@@ -38,6 +38,8 @@ export function tileAt(x: number, y: number): TileKind {
   const roadH = y === 15 || y === 16;
   const roadV = (x === 22 || x === 23) && y >= 8 && y <= 32;
   if (roadH || roadV) return "road";
+  if ((x === 32 || x === 33) && y >= 8 && y <= 34) return "plaza";
+  if (y === 24 && x >= 32 && x <= 45) return "plaza";
   if (x >= 18 && x <= 21 && y >= 13 && y <= 16) return "water";
   if (plaza) return "plaza";
   if (x >= 32 || y <= 8) return "dark";
@@ -61,7 +63,7 @@ export const CITY_NPCS = [
   { id: "citizen-4", name: "Citizen", x: 28, y: 19, color: 0x8873b5 },
 ];
 
-export type RoomProp = { id: string; label: string; x: number; y: number; kind: "talk" | "equip" | "phone" | "history" | "studio" };
+export type RoomProp = { id: string; label: string; x: number; y: number; kind: "talk" | "equip" | "phone" | "history" | "studio" | "broker" };
 
 export const ROOMS: Record<string, { title: string; npc: string; npcName: string; color: number; props: RoomProp[] }> = {
   apartment: {
@@ -87,7 +89,7 @@ export const ROOMS: Record<string, { title: string; npc: string; npcName: string
     npc: "broker",
     npcName: "Broker",
     color: 0xd4a853,
-    props: [{ id: "stall", label: "Offer board", x: 3, y: 5, kind: "phone" }],
+    props: [{ id: "stall", label: "Offer board", x: 3, y: 5, kind: "broker" }],
   },
   hq: {
     title: "Agent Headquarters",

@@ -163,7 +163,7 @@ def create_purchase(db: Session, *, customer_id: str, product_id: int) -> Purcha
     return purchase
 
 
-def fund_purchase(db: Session, *, purchase_id: int, actor_id: str, tx_ref: Optional[str] = None) -> Purchase:
+def fund_purchase(db: Session, *, purchase_id: int, actor_id: str) -> Purchase:
     purchase = _purchase(db, purchase_id)
     if purchase.status != "created":
         raise ProtocolError("This payment is not waiting for funds.")
@@ -174,7 +174,7 @@ def fund_purchase(db: Session, *, purchase_id: int, actor_id: str, tx_ref: Optio
     amount = int(purchase.amount_wei)
     _debit(db, purchase.customer_id, amount)
     purchase.status = "funded"
-    purchase.tx_ref = tx_ref or f"coord:purchase:{purchase.id}:fund"
+    purchase.tx_ref = f"coord:purchase:{purchase.id}:fund"
     product = _product(db, purchase.product_id)
     log(
         db,
@@ -237,16 +237,20 @@ def raise_dispute(db: Session, *, purchase_id: int, actor_id: str) -> Purchase:
 
 def claim_timeout_refund(db: Session, *, purchase_id: int, actor_id: str) -> Purchase:
     purchase = _purchase(db, purchase_id)
+    if actor_id not in {purchase.customer_id, "guardian"}:
+        raise ProtocolError("Only the customer or Guardian can claim this refund.", 403)
+    if purchase.status == "refunded":
+        return purchase
     current = now(db)
     eligible, reason = check_refund_eligibility(purchase.status, purchase.deadline, current)
     if not eligible:
         raise ProtocolError(reason)
     amount = int(purchase.amount_wei)
+    chain_hash = _maybe_submit_refund(db, purchase)
     purchase.status = "refunded"
     purchase.settled_at = current
     purchase.tx_ref = f"coord:purchase:{purchase.id}:refund"
     _credit(db, purchase.customer_id, amount)
-    chain_hash = _maybe_submit_refund(purchase.id)
     if chain_hash:
         purchase.tx_ref = chain_hash
     customer = user_or_404(db, purchase.customer_id)
@@ -453,7 +457,7 @@ def submit_offer(
     db: Session, *, listing_id: int, buyer_id: str, price_wei: int, days: int = 7, note: Optional[str] = None
 ) -> Offer:
     listing = _listing(db, listing_id)
-    if listing.status != "active":
+    if listing.status != "active" or now(db) > listing.expires_at:
         raise ProtocolError("This listing is not taking offers.")
     if buyer_id == listing.seller_id:
         raise ProtocolError("The seller cannot bid on their own pass.")
@@ -492,6 +496,8 @@ def accept_offer(db: Session, *, listing_id: int, offer_id: int, actor_id: str) 
         raise ProtocolError("This listing is no longer open.")
     if actor_id not in {listing.seller_id, "broker"}:
         raise ProtocolError("Only the seller or the broker can accept an offer.")
+    if now(db) > listing.expires_at:
+        raise ProtocolError("This listing has expired.")
     if now(db) > offer.expires_at:
         raise ProtocolError("That offer has expired.")
     if int(offer.price_wei) < int(listing.min_price_wei):
@@ -557,11 +563,17 @@ def confirm_transfer(db: Session, *, listing_id: int, actor_id: str) -> Listing:
 
 def settle_resale(db: Session, *, listing_id: int, actor_id: str) -> Listing:
     listing = _listing(db, listing_id)
-    if listing.status != "funded":
-        raise ProtocolError("The resale is not ready to settle.")
+    if listing.status != "funded" or not listing.transfer_confirmed:
+        raise ProtocolError("Confirm the funded handoff before settlement.")
+    if actor_id not in {listing.seller_id, listing.buyer_id, "broker"}:
+        raise ProtocolError("This participant cannot settle the resale.", 403)
+    if now(db) > listing.expires_at:
+        raise ProtocolError("This listing has expired.")
     entitlement = db.get(Entitlement, listing.entitlement_id)
     if entitlement is None or entitlement.revoked or entitlement.expires_at <= now(db):
         raise ProtocolError("The pass expired or was revoked before settlement.")
+    if entitlement.owner_id != listing.seller_id or not entitlement.transferable:
+        raise ProtocolError("The seller no longer has a transferable pass.")
     price = int(listing.price_wei or 0)
     seller_amount, fee = split_fee(price, get_settings().broker_fee_bps)
     current = now(db)
@@ -598,9 +610,18 @@ def settle_resale(db: Session, *, listing_id: int, actor_id: str) -> Listing:
     return listing
 
 
-def buy_listing(db: Session, *, listing_id: int, actor_id: str) -> Listing:
-    fund_resale(db, listing_id=listing_id, actor_id=actor_id)
-    confirm_transfer(db, listing_id=listing_id, actor_id=actor_id)
+def buy_listing(db: Session, *, listing_id: int, actor_id: str, offer_id: Optional[int] = None) -> Listing:
+    listing = _listing(db, listing_id)
+    if actor_id != listing.buyer_id:
+        raise ProtocolError("Only the accepted buyer can buy this pass.", 403)
+    if offer_id is not None and offer_id != listing.accepted_offer_id:
+        raise ProtocolError("The accepted offer changed. Review the settlement again.", 409)
+    if listing.status == "settled":
+        return listing
+    if listing.status == "accepted":
+        fund_resale(db, listing_id=listing_id, actor_id=actor_id)
+    if not listing.transfer_confirmed:
+        confirm_transfer(db, listing_id=listing_id, actor_id=actor_id)
     return settle_resale(db, listing_id=listing_id, actor_id=actor_id)
 
 
@@ -625,13 +646,30 @@ def cancel_expired_sale(db: Session, *, listing_id: int, actor_id: str) -> Listi
     return listing
 
 
-def _maybe_submit_refund(purchase_id: int) -> str:
+def _maybe_submit_refund(db: Session, purchase: Purchase) -> str:
     settings = get_settings()
-    if settings.chain_mode != "hedera" or not settings.escrow_contract_address or not settings.agent_private_key:
+    if settings.chain_mode != "hedera":
         return ""
+    if not all((settings.escrow_contract_address, settings.agent_private_key, settings.hedera_refund_purchase_id,
+                settings.hedera_refund_customer, settings.hedera_refund_merchant)):
+        raise ProtocolError("Configure the escrow, testnet participants, agent key and Hedera purchase ID first.", 503)
+    product = _product(db, purchase.product_id)
+    if (purchase.customer_id, purchase.merchant_id, product.slug) != ("alice", "studio", "priority-onboarding"):
+        raise ProtocolError("Hedera mode is bound to the prepared Priority onboarding refund.", 409)
+    prepared_id = db.scalar(select(Purchase.id).where(
+        Purchase.product_id == product.id, Purchase.customer_id == "alice"
+    ).order_by(Purchase.id).limit(1))
+    if purchase.id != prepared_id:
+        raise ProtocolError("This payment is not bound to the configured Hedera escrow.", 409)
     try:
         from integrations.hedera import submit_refund
 
-        return submit_refund(purchase_id)
-    except Exception:
-        return ""
+        return submit_refund(
+            settings.hedera_refund_purchase_id,
+            settings.hedera_refund_customer,
+            settings.hedera_refund_merchant,
+            int(purchase.amount_wei),
+            product.slug,
+        )
+    except Exception as exc:
+        raise ProtocolError("Hedera has not confirmed a matching refund. Check the escrow and retry.", 502) from exc

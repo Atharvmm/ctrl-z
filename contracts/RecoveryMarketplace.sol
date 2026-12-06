@@ -33,6 +33,7 @@ contract RecoveryMarketplace is ReentrancyGuard {
         uint256 acceptedOfferId;
         uint64 expiresAt;
         ListingStatus status;
+        bool transferConfirmed;
     }
 
     struct Offer {
@@ -88,6 +89,7 @@ contract RecoveryMarketplace is ReentrancyGuard {
     error NotExpired();
     error NotTransferable();
     error AccessExpired();
+    error TransferUnconfirmed();
     error TransferFailed();
 
     constructor(address tokenAddress, address brokerAddress, uint256 brokerFeeBps) {
@@ -130,6 +132,8 @@ contract RecoveryMarketplace is ReentrancyGuard {
     function submitOffer(uint256 listingId, uint256 price, uint64 expiresAt) external returns (uint256 offerId) {
         Listing storage listing = _listings[listingId];
         if (listing.status != ListingStatus.Active) revert InvalidStatus();
+        if (block.timestamp > listing.expiresAt) revert BadExpiry();
+        if (msg.sender == listing.seller) revert NotBuyer();
         if (price == 0) revert ZeroPrice();
         if (expiresAt <= block.timestamp) revert BadExpiry();
 
@@ -149,6 +153,7 @@ contract RecoveryMarketplace is ReentrancyGuard {
         Offer storage offer = _offers[offerId];
         if (listing.status != ListingStatus.Active) revert InvalidStatus();
         if (msg.sender != listing.seller) revert NotSeller();
+        if (block.timestamp > listing.expiresAt) revert BadExpiry();
         if (offer.listingId != listingId || !offer.active) revert OfferMismatch();
         if (block.timestamp > offer.expiresAt) revert OfferExpired();
         if (offer.price < listing.minPrice) revert BelowMinimum();
@@ -178,6 +183,8 @@ contract RecoveryMarketplace is ReentrancyGuard {
         Listing storage listing = _listings[listingId];
         if (listing.status != ListingStatus.Funded) revert InvalidStatus();
         if (msg.sender != listing.seller && msg.sender != listing.buyer) revert NotSeller();
+        if (block.timestamp > listing.expiresAt) revert BadExpiry();
+        listing.transferConfirmed = true;
         emit TransferConfirmed(listingId);
     }
 
@@ -185,6 +192,8 @@ contract RecoveryMarketplace is ReentrancyGuard {
         Listing storage listing = _listings[listingId];
         if (listing.status != ListingStatus.Funded) revert InvalidStatus();
         if (block.timestamp >= token.expiresAt(listing.tokenId)) revert AccessExpired();
+        if (block.timestamp > listing.expiresAt) revert BadExpiry();
+        if (!listing.transferConfirmed) revert TransferUnconfirmed();
 
         uint256 price = listing.price;
         uint256 brokerFee = (price * feeBps) / 10_000;

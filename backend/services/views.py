@@ -1,13 +1,15 @@
+import re
 from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from config import get_settings
 from clock import label, label_time, now
 from models import Activity, Entitlement, LedgerEntry, Listing, Offer, Product, Purchase, User
-from money import format_hbar
+from money import exact_hbar, format_hbar
 from services.protocol import _locking_listing
-from services.rules import check_refund_eligibility, remaining_value
+from services.rules import check_refund_eligibility, remaining_value, split_fee
 
 
 def user_view(user: User) -> dict:
@@ -101,6 +103,8 @@ def listing_view(db: Session, listing: Listing) -> dict:
     seller = db.get(User, listing.seller_id)
     buyer = db.get(User, listing.buyer_id) if listing.buyer_id else None
     offers = db.scalars(select(Offer).where(Offer.listing_id == listing.id)).all()
+    price = int(listing.price_wei or 0)
+    proceeds, fee = split_fee(price, get_settings().broker_fee_bps)
     value = "0.00"
     product_name = ""
     if entitlement:
@@ -115,8 +119,11 @@ def listing_view(db: Session, listing: Listing) -> dict:
         "seller": seller.name if seller else "",
         "buyerId": listing.buyer_id,
         "buyer": buyer.name if buyer else None,
-        "minPrice": format_hbar(listing.min_price_wei),
-        "price": format_hbar(listing.price_wei) if listing.price_wei else None,
+        "minPrice": exact_hbar(listing.min_price_wei),
+        "price": exact_hbar(price) if price else None,
+        "fee": exact_hbar(fee),
+        "proceeds": exact_hbar(proceeds),
+        "acceptedOfferId": listing.accepted_offer_id,
         "status": listing.status,
         "expiresLabel": label(listing.expires_at),
         "expiresAt": listing.expires_at,
@@ -135,7 +142,7 @@ def offer_view(db: Session, offer: Offer, listing: Listing) -> dict:
         "id": offer.id,
         "buyerId": offer.buyer_id,
         "buyer": buyer.name if buyer else "",
-        "price": format_hbar(price),
+        "price": exact_hbar(price),
         "active": offer.active,
         "note": offer.note,
         "aboveMinimum": price >= minimum,
@@ -156,7 +163,7 @@ def activity_view(db: Session, activity: Activity) -> dict:
         "summary": activity.summary,
         "ref": activity.ref,
         "txRef": activity.tx_ref,
-        "explorer": _explorer(activity.tx_ref),
+        "explorer": _explorer(activity.tx_ref) if activity.action == "claim_timeout_refund" else None,
     }
 
 
@@ -227,6 +234,6 @@ def dashboard(db: Session, user: User) -> dict:
 
 
 def _explorer(tx_ref: Optional[str]) -> Optional[str]:
-    if tx_ref and tx_ref.startswith("0x"):
+    if tx_ref and re.fullmatch(r"0x[0-9a-fA-F]{64}", tx_ref):
         return f"https://hashscan.io/testnet/transaction/{tx_ref}"
     return None

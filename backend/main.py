@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from config import get_settings
-from db import SessionLocal, get_engine
+from db import SessionLocal, get_engine, lock_ledger
 from models import Base, User
 from routes.api import router
 from seed import seed
@@ -44,10 +44,11 @@ async def _agent_loop(stop: asyncio.Event) -> None:
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval)
             return
-        except TimeoutError:
+        except asyncio.TimeoutError:
             pass
         db = SessionLocal()
         try:
+            await asyncio.to_thread(lock_ledger, db)
             await run_cycle(db)
             db.commit()
         except Exception:

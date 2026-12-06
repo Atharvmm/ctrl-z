@@ -13,6 +13,7 @@ from models import AgentRun, Entitlement, Listing, Offer, Product, Purchase
 from money import format_hbar
 from services.protocol import (
     ProtocolError,
+    _listing,
     accept_offer,
     claim_timeout_refund,
     log,
@@ -30,8 +31,12 @@ async def run_cycle(db: Session) -> dict:
     trace: list[dict] = []
     executed: set[tuple] = set()
 
+    allowed = {_key(action['tool'], action.get('args') or {}) for action in policy}
     if model_calls:
         for call in model_calls:
+            key = _key(call['name'], call.get('args') or {})
+            if key not in allowed or key in executed:
+                continue
             step = _execute(db, {"tool": call["name"], "args": call.get("args") or {}, "summary": "Requested by the model."})
             step["origin"] = "gemini"
             trace.append(step)
@@ -56,6 +61,26 @@ async def run_cycle(db: Session) -> dict:
     return {"id": run.id, "source": run.source, "narration": narration, "trace": trace, "createdAt": run.created_at}
 
 
+def run_broker_listing(db: Session, listing_id: int, seller_id: str, minimum: int) -> Listing:
+    listing = _listing(db, listing_id)
+    if listing.seller_id != seller_id:
+        raise ProtocolError("Only the seller can set the reserve.", 403)
+    if listing.status != "active":
+        return listing
+    if now(db) > listing.expires_at:
+        raise ProtocolError("This listing has expired.")
+    listing.min_price_wei = str(minimum)
+    steps = [
+        _execute(db, action)
+        for action in plan_broker(db, listing.id)
+        if action["tool"] != "resolve_agent_identity"
+    ]
+    db.add(AgentRun(
+        created_at=now(db), source="policy", narration=_narrate(steps), trace=json.dumps(steps)
+    ))
+    return listing
+
+
 def _key(tool: str, args: dict) -> tuple:
     if tool == "request_refund":
         return (tool, args.get("purchase_id"))
@@ -69,7 +94,8 @@ def _execute(db: Session, action: dict) -> dict:
     args = action.get("args") or {}
     summary = action.get("summary", "")
     try:
-        detail = _dispatch(db, tool, args, summary)
+        with db.begin_nested():
+            detail = _dispatch(db, tool, args, summary)
         return {"tool": tool, "ok": True, "summary": detail or summary, "args": _plain(args)}
     except ProtocolError as exc:
         return {"tool": tool, "ok": False, "summary": exc.message, "args": _plain(args)}

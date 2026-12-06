@@ -1,141 +1,144 @@
 import { api } from "@/lib/api";
 import { hashscan } from "@/lib/hedera";
-import type { Activity, AgentRecord, AgentRun, Dashboard, Listing, Purchase, QuoteResponse } from "@/lib/types";
-import type { ResultSpec } from "./store";
+import type { Activity, AgentRecord, Dashboard, Health, Listing, Purchase, QuoteResponse } from "@/lib/types";
+import type { ConfirmSpec, ResultSpec } from "./store";
 
 const ALICE = "alice";
 
+async function campaignRefund() {
+  const dash = await loadWallet();
+  const purchase = dash.purchases?.find((item) => item.product === "Priority onboarding");
+  if (!purchase) throw new Error("The prepared ledger has no Priority onboarding payment.");
+  return purchase;
+}
+
 export async function inspectRefund(): Promise<string> {
-  const dash = await api<Dashboard>(`/api/dashboard?user_id=${ALICE}`);
-  const purchase = (dash.purchases || []).find((item) => item.product === "Priority onboarding");
-  if (!purchase) return "The prepared ledger has no Priority onboarding payment.";
+  const purchase = await campaignRefund();
   return `${purchase.product} is ${purchase.status}. Amount ${purchase.amount} HBAR. Deadline ${purchase.deadlineLabel}. ${purchase.refundReason} ${purchase.conditions}`;
 }
 
-export async function authorizeRefund(): Promise<ResultSpec> {
-  const dash = await api<Dashboard>(`/api/dashboard?user_id=${ALICE}`);
-  const purchases = dash.purchases || [];
-  const purchase = purchases.find((item) => item.refundEligible);
-  const onboarding = purchases.find((item) => item.product === "Priority onboarding");
-  if (!purchase && onboarding?.status === "refunded") {
-    return {
-      ok: true,
-      title: "Already returned",
-      lines: [
-        "Priority onboarding is already refunded on this ledger. Alice Chen has the 100.00 HBAR back.",
-        "No second refund was sent, and no transaction hash was invented.",
-      ],
-      network: "Coordinator, same rules as PurchaseEscrow",
-    };
-  }
-  if (!purchase) {
-    return {
-      ok: false,
-      title: "Nothing to refund",
-      lines: [
-        onboarding
-          ? `Priority onboarding is ${onboarding.status}. ${onboarding.refundReason}`
-          : "Guardian found no Priority onboarding payment. A refund is not invented to keep the scene moving.",
-      ],
-      network: "Hedera testnet",
-    };
-  }
-  const updated = await api<Purchase>(`/api/purchases/${purchase.id}/refund`, {
-    method: "POST",
-    body: JSON.stringify({ user_id: ALICE }),
+export async function prepareRefund(): Promise<ConfirmSpec> {
+  const [purchase, health] = await Promise.all([campaignRefund(), api<Health>("/api/health")]);
+  if (!purchase.refundEligible && purchase.status !== "refunded") throw new Error(purchase.refundReason);
+  return {
+    title: purchase.status === "refunded" ? "Review Guardian’s refund" : "Authorize Guardian",
+    action: "refund", purchaseId: purchase.id,
+    note: "Recovery applies to Alice’s prepared payment.",
+    rows: [
+      { label: "Asset", value: purchase.product },
+      { label: "Amount", value: `${purchase.amount} HBAR` },
+      { label: "Recipient", value: health.refundWallet || purchase.customer },
+      { label: "Network", value: health.chainMode === "hedera" ? "Hedera testnet" : "Local demo ledger" },
+      { label: "Deadline", value: purchase.deadlineLabel },
+    ],
+  };
+}
+
+export async function authorizeRefund(purchaseId: number): Promise<ResultSpec> {
+  const purchase = await campaignRefund();
+  if (purchase.id !== purchaseId) throw new Error("The payment changed. Review the refund again.");
+  const updated = purchase.status === "refunded" ? purchase : await api<Purchase>(`/api/purchases/${purchaseId}/refund`, {
+    method: "POST", body: JSON.stringify({ user_id: ALICE }),
   });
+  if (updated.status !== "refunded") throw new Error("The ledger has not confirmed the refund.");
   const explorer = hashscan(updated.txRef);
-  const onChain = Boolean(updated.txRef && updated.txRef.startsWith("0x"));
   return {
     ok: true,
-    title: "Refund settled",
-    lines: [
-      `${updated.amount} HBAR returned to ${updated.customer}.`,
-      onChain
-        ? "Hedera returned a transaction hash. The link below opens HashScan."
-        : "The coordinator applied the contract rules and did not return a Hedera hash, so none is shown. Set CHAIN_MODE, the escrow address, and an agent key before this step is a testnet transaction.",
-    ],
-    tx: updated.txRef,
+    title: purchase.status === "refunded" ? "Refund already recorded" : "Refund settled",
+    lines: [`${updated.amount} HBAR returned to ${updated.customer}.`],
+    tx: explorer ? updated.txRef : null,
     explorer,
-    network: onChain ? "Hedera testnet" : "Coordinator, same rules as PurchaseEscrow",
+    network: explorer ? "Hedera testnet" : "Local demo ledger",
   };
 }
 
-export async function negotiate(): Promise<ResultSpec> {
-  const run = await api<AgentRun>("/api/agents/run", { method: "POST" });
+export async function campaignListing() {
   const listings = await api<Listing[]>("/api/listings");
-  const listing = listings.find((item) => item.product === "Annual Pro");
-  const offers = (listing?.offers || []).map((offer) => `${offer.buyer} offered ${offer.price} HBAR. ${offer.note || ""}`.trim());
-  return {
-    ok: true,
-    title: "Broker finished the round",
-    lines: [
-      run.narration,
-      ...offers,
-      listing
-        ? `Listing is ${listing.status}. ${listing.price ? `Accepted price ${listing.price} HBAR.` : `Minimum ${listing.minPrice} HBAR.`}`
-        : "No Annual Pro listing is open.",
-      "Lane, Moss, and Bob are simulated buyer agents in the prepared ledger. They are not external customers.",
-    ],
-    network: "Prepared demo ledger",
-  };
+  const listing = listings.find((item) => item.product === "Annual Pro" && item.sellerId === ALICE);
+  if (!listing) throw new Error("Alice’s Annual Pro pass is unavailable.");
+  return listing;
 }
 
-export async function settleResale(): Promise<ResultSpec> {
-  const listings = await api<Listing[]>("/api/listings");
-  const listing = listings.find((item) => item.product === "Annual Pro");
-  if (!listing) {
-    return { ok: false, title: "No listing", lines: ["Annual Pro is not listed."], network: "Prepared demo ledger" };
-  }
-  if (listing.status === "settled") {
-    return { ok: true, title: "Already settled", lines: ["The pass has already moved. Studio access follows the current owner."], network: "Prepared demo ledger" };
-  }
-  if (listing.status !== "accepted" && listing.status !== "funded") {
-    return {
-      ok: false,
-      title: "No accepted offer",
-      lines: [`The listing is ${listing.status}. Let Broker negotiate before anyone is paid.`],
-      network: "Prepared demo ledger",
-    };
-  }
-  const buyer = listing.buyerId || "bob";
-  const settled = await api<Listing>(`/api/listings/${listing.id}/buy`, {
-    method: "POST",
-    body: JSON.stringify({ user_id: buyer }),
+export async function negotiate(listing: Listing, minimum: string) {
+  return api<Listing>(`/api/listings/${listing.id}/negotiate`, {
+    method: "POST", body: JSON.stringify({ user_id: ALICE, min_price: minimum }),
   });
-  const alice = await api<{ allowed: boolean; reason: string }>(`/api/studio/access?user_id=alice`);
-  const bob = await api<{ allowed: boolean; reason: string }>(`/api/studio/access?user_id=bob`);
-  const moved = alice.allowed === false && bob.allowed === true;
+}
+
+export function prepareSettlement(listing: Listing): ConfirmSpec {
+  if (!listing.buyerId || !listing.acceptedOfferId || !listing.price ||
+      !["accepted", "funded", "settled"].includes(listing.status)) {
+    throw new Error("Broker needs an accepted offer before settlement.");
+  }
+  return {
+    title: listing.status === "settled" ? "Review the resale" : "Approve the resale",
+    action: "settle", listingId: listing.id, buyerId: listing.buyerId, offerId: listing.acceptedOfferId,
+    price: listing.price, fee: listing.fee,
+    note: "This sale uses the prepared demo ledger and a simulated buyer. Studio checks access on the server.",
+    rows: [
+      { label: "Pass", value: listing.product },
+      { label: "Sale price", value: `${listing.price} HBAR` },
+      { label: "Broker fee", value: `${listing.fee} HBAR` },
+      { label: listing.seller, value: `Receives ${listing.proceeds} HBAR` },
+      { label: listing.buyer || listing.buyerId, value: "Receives the Studio pass" },
+    ],
+  };
+}
+
+async function transferStatus(listing: Listing) {
+  if (!listing.buyerId) throw new Error("The listing has no accepted buyer.");
+  const query = (id: string) => api<{ allowed: boolean; reason: string; entitlementId?: number }>(
+    `/api/studio/access?user_id=${encodeURIComponent(id)}`
+  );
+  const [seller, buyer, passes] = await Promise.all([
+    query(listing.sellerId), query(listing.buyerId || ""),
+    api<{ id: number; ownerId: string; active: boolean }[]>(`/api/entitlements?user_id=${encodeURIComponent(listing.buyerId || "")}`),
+  ]);
+  const moved = listing.status === "settled" && !seller.allowed && buyer.allowed &&
+    passes.some((pass) => pass.id === listing.entitlementId && pass.ownerId === listing.buyerId && pass.active);
+  return { seller, buyer, moved };
+}
+
+export async function settleResale(confirmed: Extract<ConfirmSpec, { action: "settle" }>): Promise<ResultSpec> {
+  const settled = await api<Listing>(`/api/listings/${confirmed.listingId}/buy`, {
+    method: "POST",
+    body: JSON.stringify({ user_id: confirmed.buyerId, offer_id: confirmed.offerId, sale_price: confirmed.price, broker_fee: confirmed.fee }),
+  });
+  const { seller, buyer, moved } = await transferStatus(settled);
   return {
     ok: moved,
-    title: moved ? "Pass transferred" : "Settlement did not move access",
+    title: moved ? "Pass transferred" : "Studio access needs verification",
     lines: [
-      `Sale price ${settled.price || "64.00"} HBAR. Fee 1.28 HBAR. Seller proceeds 62.72 HBAR.`,
-      `Alice: ${alice.allowed ? "still has Studio" : alice.reason}`,
-      `Bob: ${bob.allowed ? "Studio is open" : bob.reason}`,
-      "The buyer agents in this prepared story are simulated. The access check is server-side.",
+      `Sale: ${settled.price} HBAR · Broker fee: ${settled.fee} HBAR · Seller proceeds: ${settled.proceeds} HBAR.`,
+      `${settled.seller}: ${seller.reason}`,
+      `${settled.buyer}: ${buyer.reason}`,
     ],
-    tx: null,
-    network: "Coordinator marketplace rules, matching RecoveryMarketplace",
+    network: "Local demo ledger · Server-verified entitlement",
   };
 }
 
 export async function discover(name: string): Promise<ResultSpec> {
   const resolved = await api<AgentRecord>(`/api/agents/resolve?name=${encodeURIComponent(name)}`);
-  const slug = name.split(".")[0];
-  let endpoint = resolved.records?.["agent.endpoint"] || "";
-  let cardNote = "The endpoint did not answer.";
-  try {
-    const card = await api<{ name: string; records: Record<string, string> }>(`/a2a/${slug}`);
-    endpoint = card.records["agent.endpoint"] || endpoint;
-    const url = new URL(endpoint);
-    cardNote = `Endpoint answered at ${url.pathname}. Capabilities: ${card.records["agent.capabilities"] || "—"}. Payment ${card.records["agent.payment.chain"] || "—"} / ${card.records["agent.payment.address"] || "—"}.`;
-  } catch (error) {
-    cardNote = error instanceof Error ? error.message : "The endpoint refused the call.";
-  }
   const live = resolved.source === "ens";
+  const endpoint = resolved.records?.["agent.endpoint"];
+  let answered = false;
+  let cardNote = "The identity did not publish an endpoint.";
+  try {
+    if (endpoint) {
+      const url = new URL(endpoint);
+      if (live && url.protocol !== "https:") throw new Error("The ENS endpoint must use HTTPS.");
+      const path = live ? url.href : url.pathname;
+      if (!live && !/^\/a2a\/[a-z]+$/.test(path)) throw new Error("The catalog endpoint is invalid.");
+      const card = await api<{ name: string; records: Record<string, string> }>(path);
+      if (card.name !== name || !card.records) throw new Error("The endpoint did not identify itself as the requested agent.");
+      answered = true;
+      cardNote = `Endpoint answered at ${url.pathname}. Capabilities: ${card.records["agent.capabilities"] || "—"}.`;
+    }
+  } catch (error) {
+    cardNote = error instanceof Error ? error.message : "The endpoint did not answer.";
+  }
   return {
-    ok: Boolean(resolved.records && Object.keys(resolved.records).length) && cardNote.startsWith("Endpoint answered"),
+    ok: answered,
     title: live ? "Read from ENS" : "Read from the published catalog",
     lines: [
       live
@@ -168,10 +171,9 @@ export async function quoteSwap(): Promise<ResultSpec> {
   };
 }
 
-export async function studioStatus(): Promise<ResultSpec> {
+export async function studioStatus(sample = "Tell the team the launch moved."): Promise<ResultSpec> {
   const alice = await api<{ allowed: boolean; reason: string }>(`/api/studio/access?user_id=alice`);
   const bob = await api<{ allowed: boolean; reason: string }>(`/api/studio/access?user_id=bob`);
-  const sample = "Tell the team the launch moved.";
   const aliceDraft = await draft("alice", sample);
   const bobDraft = await draft("bob", sample);
   return {
@@ -200,22 +202,22 @@ async function draft(userId: string, prompt: string) {
 }
 
 export async function verifyMonolith(): Promise<ResultSpec> {
-  const alice = await api<{ allowed: boolean; reason: string }>(`/api/studio/access?user_id=alice`);
-  const bob = await api<{ allowed: boolean; reason: string }>(`/api/studio/access?user_id=bob`);
-  const moved = !alice.allowed && bob.allowed;
+  const [listing, refund] = await Promise.all([campaignListing(), campaignRefund()]);
+  const { seller, buyer, moved } = await transferStatus(listing);
+  const verified = moved && refund.status === "refunded";
   return {
-    ok: moved,
-    title: moved ? "The monopoly breaks" : "Not yet",
-    lines: moved
+    ok: verified,
+    title: verified ? "The monopoly breaks" : "Not yet",
+    lines: verified
       ? [
-          "Auditor read the server. Alice cannot open Studio. Bob can.",
+          `Auditor verified Guardian’s refund and the pass transfer to ${listing.buyer}.`,
           "The pass, not the costume, decided the door.",
           "Aurelia takes the lights back.",
         ]
       : [
           "The access has not moved.",
-          `Alice: ${alice.reason}`,
-          `Bob: ${bob.reason}`,
+          `${listing.seller}: ${seller.reason}`,
+          `${listing.buyer}: ${buyer.reason}`,
           "Finish the Exchange settlement before the Monolith yields.",
         ],
     network: "Server-side entitlement check",

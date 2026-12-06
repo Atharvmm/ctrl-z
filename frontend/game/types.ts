@@ -32,7 +32,7 @@ export type CosmeticId =
 
 export type Place =
   | { kind: "city"; x: number; y: number }
-  | { kind: "room"; id: string };
+  | { kind: "room"; id: string; x?: number; y?: number };
 
 export type Notice = { id: string; text: string; at: number };
 
@@ -63,7 +63,8 @@ export type Overlay =
   | "settings"
   | "about"
   | "equip"
-  | "studio";
+  | "studio"
+  | "broker";
 
 export const SKIN = ["#f3d2b5", "#e0ac7a", "#c68642", "#8d5524", "#4a2c17"];
 export const HAIR_COLORS = ["#1b1b1b", "#4a2c17", "#d4a853", "#c45c26", "#c5fa83", "#80b9d8", "#8873b5", "#f7f5e9"];
@@ -142,7 +143,7 @@ export function defaultSave(appearance: Appearance): Save {
     visited: [],
     cosmetics: [],
     objective: "Leave the apartment and walk to the Vault.",
-    notices: [],
+    notices: [{ id: "welcome", text: "Guardian: Meet me at the Vault. The apartment exit is to the south.", at: Date.now() }],
     settings: { music: 0.35, sfx: 0.6, muted: false },
     dawn: false,
   };

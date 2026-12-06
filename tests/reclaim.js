@@ -149,6 +149,7 @@ describe("PurchaseToken and RecoveryMarketplace", function () {
     await market.connect(bob).submitOffer(1, price, listingExpiry);
     await market.connect(alice).acceptOffer(1, 2);
     await market.connect(bob).fundResale(1, { value: price });
+    await expect(market.settleResale(1)).to.be.revertedWithCustomError(market, "TransferUnconfirmed");
     await market.connect(alice).confirmTransfer(1);
 
     const fee = (price * BigInt(FEE_BPS)) / 10_000n;
@@ -183,8 +184,10 @@ describe("PurchaseToken and RecoveryMarketplace", function () {
     await market.connect(bob).submitOffer(1, price, listingExpiry);
     await market.connect(alice).acceptOffer(1, 1);
     await market.connect(bob).fundResale(1, { value: price });
+    await market.connect(alice).confirmTransfer(1);
     await time.increaseTo(listingExpiry + 1);
 
+    await expect(market.settleResale(1)).to.be.revertedWithCustomError(market, "BadExpiry");
     await expect(market.cancelExpiredSale(1)).to.changeEtherBalance(bob, price);
     expect(await token.ownerOf(tokenId)).to.equal(alice.address);
   });

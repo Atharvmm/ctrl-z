@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from config import get_settings
@@ -34,6 +34,21 @@ def get_db() -> Iterator[Session]:
         raise
     finally:
         db.close()
+
+
+def lock_ledger(db: Session) -> None:
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
+    elif dialect == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(2089, 1)"))
+
+
+def get_write_db() -> Iterator[Session]:
+    with SessionLocal() as db:
+        with db.begin():
+            lock_ledger(db)
+            yield db
 
 
 def reset_engine() -> None:

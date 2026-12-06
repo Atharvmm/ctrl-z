@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     token_contract_address: str = ""
     marketplace_contract_address: str = ""
     agent_private_key: str = ""
+    hedera_refund_purchase_id: int = 0
+    hedera_refund_customer: str = ""
+    hedera_refund_merchant: str = ""
     broker_fee_bps: int = 200
 
     ens_rpc_url: str = "https://ethereum.publicnode.com"

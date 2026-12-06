@@ -28,9 +28,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-20 border-b border-line bg-sheet">
         <div className="mx-auto max-w-6xl px-4 sm:px-5">
           <div className="flex items-center gap-3 py-3">
-            <Link href="/" className="flex shrink-0 items-center gap-2 text-sm font-semibold tracking-[0.18em]">
-              <span className="grid h-6 w-6 place-items-center rounded-sm bg-ink text-[11px] text-lime">R</span>
-              RECLAIM
+            <Link href="/?resume=1" className="flex shrink-0 items-center gap-2 text-sm font-semibold hover:underline">
+              <span aria-hidden="true" className="grid h-6 w-6 place-items-center rounded-sm bg-ink text-lime">←</span>
+              Back to game
             </Link>
             <nav className="hidden min-w-0 flex-1 items-center gap-1 text-sm md:flex">
               {LINKS.map((link) => (

@@ -8,16 +8,17 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from agents.runtime import run_cycle
+from agents.runtime import run_broker_listing, run_cycle
 from clock import DAY, advance, label_time
 from config import get_settings
-from db import get_db
+from db import get_db, get_write_db
 from integrations.ens import registry, resolve_name
 from integrations.hedera import read_purchase
 from integrations.uniswap import assess_quote, build_swap, check_approval, get_swap_quote
 from models import Activity, AgentRun, Base, Entitlement, Listing, Offer, Product, Purchase, User
-from money import MoneyError, format_hbar, parse_hbar
+from money import MoneyError, exact_hbar, format_hbar, parse_hbar
 from seed import seed
+from services.rules import split_fee
 from services.protocol import (
     ProtocolError,
     accept_offer,
@@ -60,7 +61,6 @@ class PurchaseIn(BaseModel):
 
 class ActorIn(BaseModel):
     user_id: str
-    tx_hash: Optional[str] = None
 
 
 class EvidenceIn(BaseModel):
@@ -91,6 +91,17 @@ class OfferIn(BaseModel):
     user_id: str
     price: str
     days: int = 7
+
+
+class NegotiateIn(BaseModel):
+    user_id: str
+    min_price: str
+
+
+class BuyIn(ActorIn):
+    offer_id: Optional[int] = None
+    sale_price: Optional[str] = None
+    broker_fee: Optional[str] = None
 
 
 class AcceptIn(BaseModel):
@@ -142,6 +153,7 @@ def health():
     return {
         "ok": True,
         "chainMode": settings.chain_mode,
+        "refundWallet": settings.hedera_refund_customer if settings.chain_mode == "hedera" else None,
         "hederaRpc": settings.hedera_rpc_url,
         "contracts": {
             "escrow": settings.escrow_contract_address or None,
@@ -172,7 +184,7 @@ def products(db: Session = Depends(get_db)):
 
 
 @router.post("/api/products")
-def add_product(body: ProductIn, db: Session = Depends(get_db)):
+def add_product(body: ProductIn, db: Session = Depends(get_write_db, scope="function")):
     product = create_product(
         db,
         merchant_id=body.user_id,
@@ -197,32 +209,32 @@ def purchases(user_id: Optional[str] = None, db: Session = Depends(get_db)):
 
 
 @router.post("/api/purchases")
-def open_purchase(body: PurchaseIn, db: Session = Depends(get_db)):
+def open_purchase(body: PurchaseIn, db: Session = Depends(get_write_db, scope="function")):
     return purchase_view(db, create_purchase(db, customer_id=body.user_id, product_id=body.product_id))
 
 
 @router.post("/api/purchases/{purchase_id}/fund")
-def fund(purchase_id: int, body: ActorIn, db: Session = Depends(get_db)):
-    return purchase_view(db, fund_purchase(db, purchase_id=purchase_id, actor_id=body.user_id, tx_ref=body.tx_hash))
+def fund(purchase_id: int, body: ActorIn, db: Session = Depends(get_write_db, scope="function")):
+    return purchase_view(db, fund_purchase(db, purchase_id=purchase_id, actor_id=body.user_id))
 
 
 @router.post("/api/purchases/{purchase_id}/confirm")
-def confirm(purchase_id: int, body: EvidenceIn, db: Session = Depends(get_db)):
+def confirm(purchase_id: int, body: EvidenceIn, db: Session = Depends(get_write_db, scope="function")):
     return purchase_view(db, confirm_delivery(db, purchase_id=purchase_id, actor_id=body.user_id, evidence=body.evidence))
 
 
 @router.post("/api/purchases/{purchase_id}/dispute")
-def dispute(purchase_id: int, body: ActorIn, db: Session = Depends(get_db)):
+def dispute(purchase_id: int, body: ActorIn, db: Session = Depends(get_write_db, scope="function")):
     return purchase_view(db, raise_dispute(db, purchase_id=purchase_id, actor_id=body.user_id))
 
 
 @router.post("/api/purchases/{purchase_id}/refund")
-def refund(purchase_id: int, body: ActorIn, db: Session = Depends(get_db)):
+def refund(purchase_id: int, body: ActorIn, db: Session = Depends(get_write_db, scope="function")):
     return purchase_view(db, claim_timeout_refund(db, purchase_id=purchase_id, actor_id=body.user_id))
 
 
 @router.post("/api/purchases/{purchase_id}/release")
-def release(purchase_id: int, body: ActorIn, db: Session = Depends(get_db)):
+def release(purchase_id: int, body: ActorIn, db: Session = Depends(get_write_db, scope="function")):
     return purchase_view(db, release_payment(db, purchase_id=purchase_id, actor_id=body.user_id))
 
 
@@ -243,12 +255,12 @@ def entitlements(user_id: Optional[str] = None, db: Session = Depends(get_db)):
 
 
 @router.post("/api/entitlements/{entitlement_id}/authorize")
-def authorize(entitlement_id: int, body: ActorIn, db: Session = Depends(get_db)):
+def authorize(entitlement_id: int, body: ActorIn, db: Session = Depends(get_write_db, scope="function")):
     return entitlement_view(db, authorize_transfer(db, entitlement_id=entitlement_id, actor_id=body.user_id))
 
 
 @router.post("/api/entitlements/{entitlement_id}/revoke")
-def revoke(entitlement_id: int, body: ActorIn, db: Session = Depends(get_db)):
+def revoke(entitlement_id: int, body: ActorIn, db: Session = Depends(get_write_db, scope="function")):
     return entitlement_view(db, revoke_entitlement(db, entitlement_id=entitlement_id, actor_id=body.user_id))
 
 
@@ -259,7 +271,7 @@ def listings(db: Session = Depends(get_db)):
 
 
 @router.post("/api/listings")
-def open_listing(body: ListingIn, db: Session = Depends(get_db)):
+def open_listing(body: ListingIn, db: Session = Depends(get_write_db, scope="function")):
     listing = create_listing(
         db,
         seller_id=body.user_id,
@@ -271,7 +283,7 @@ def open_listing(body: ListingIn, db: Session = Depends(get_db)):
 
 
 @router.post("/api/listings/{listing_id}/offers")
-def offer(listing_id: int, body: OfferIn, db: Session = Depends(get_db)):
+def offer(listing_id: int, body: OfferIn, db: Session = Depends(get_write_db, scope="function")):
     created = submit_offer(
         db, listing_id=listing_id, buyer_id=body.user_id, price_wei=_money(body.price), days=body.days
     )
@@ -280,17 +292,30 @@ def offer(listing_id: int, body: OfferIn, db: Session = Depends(get_db)):
 
 
 @router.post("/api/listings/{listing_id}/accept")
-def accept(listing_id: int, body: AcceptIn, db: Session = Depends(get_db)):
+def accept(listing_id: int, body: AcceptIn, db: Session = Depends(get_write_db, scope="function")):
     return listing_view(db, accept_offer(db, listing_id=listing_id, offer_id=body.offer_id, actor_id=body.user_id))
 
 
+@router.post("/api/listings/{listing_id}/negotiate")
+def negotiate_listing(listing_id: int, body: NegotiateIn, db: Session = Depends(get_write_db, scope="function")):
+    listing = run_broker_listing(db, listing_id, body.user_id, _money(body.min_price))
+    return listing_view(db, listing)
+
+
 @router.post("/api/listings/{listing_id}/buy")
-def buy(listing_id: int, body: ActorIn, db: Session = Depends(get_db)):
-    return listing_view(db, buy_listing(db, listing_id=listing_id, actor_id=body.user_id))
+def buy(listing_id: int, body: BuyIn, db: Session = Depends(get_write_db, scope="function")):
+    if body.sale_price is not None or body.broker_fee is not None:
+        listing = db.get(Listing, listing_id)
+        if not listing or listing.price_wei is None:
+            raise ProtocolError("The accepted offer is unavailable.", 409)
+        _, fee = split_fee(int(listing.price_wei), get_settings().broker_fee_bps)
+        if body.sale_price != exact_hbar(listing.price_wei) or body.broker_fee != exact_hbar(fee):
+            raise ProtocolError("Settlement terms changed. Review the settlement again.", 409)
+    return listing_view(db, buy_listing(db, listing_id=listing_id, actor_id=body.user_id, offer_id=body.offer_id))
 
 
 @router.post("/api/listings/{listing_id}/cancel")
-def cancel(listing_id: int, body: ActorIn, db: Session = Depends(get_db)):
+def cancel(listing_id: int, body: ActorIn, db: Session = Depends(get_write_db, scope="function")):
     return listing_view(db, cancel_expired_sale(db, listing_id=listing_id, actor_id=body.user_id))
 
 
@@ -323,7 +348,7 @@ def runs(db: Session = Depends(get_db)):
 
 
 @router.post("/api/agents/run")
-async def run(db: Session = Depends(get_db)):
+async def run(db: Session = Depends(get_write_db, scope="function")):
     return await run_cycle(db)
 
 
@@ -334,7 +359,7 @@ def token_amount(value: str) -> str:
 
 
 @router.post("/api/swaps/quote")
-async def quote(body: QuoteIn, db: Session = Depends(get_db)):
+async def quote(body: QuoteIn, db: Session = Depends(get_write_db, scope="function")):
     settings = get_settings()
     try:
         amount = token_amount(body.amount)
@@ -438,7 +463,7 @@ def demo_clock(db: Session = Depends(get_db)):
 
 
 @router.post("/api/demo/advance")
-def demo_advance(body: AdvanceIn, db: Session = Depends(get_db)):
+def demo_advance(body: AdvanceIn, db: Session = Depends(get_write_db, scope="function")):
     if body.days < 1 or body.days > 365:
         raise HTTPException(400, "Choose between 1 and 365 days.")
     advance(db, body.days * DAY)
@@ -446,7 +471,7 @@ def demo_advance(body: AdvanceIn, db: Session = Depends(get_db)):
 
 
 @router.post("/api/demo/reset")
-def demo_reset(db: Session = Depends(get_db)):
+def demo_reset(db: Session = Depends(get_write_db, scope="function")):
     for table in reversed(Base.metadata.sorted_tables):
         db.execute(delete(table))
     db.flush()
@@ -476,7 +501,7 @@ class ExternalOffer(BaseModel):
 
 
 @router.post("/a2a/broker/offers")
-def broker_offer(body: ExternalOffer, db: Session = Depends(get_db)):
+def broker_offer(body: ExternalOffer, db: Session = Depends(get_write_db, scope="function")):
     created = submit_offer(db, listing_id=body.listing_id, buyer_id=body.buyer_id, price_wei=_money(body.price))
     return {"offerId": created.id, "price": format_hbar(created.price_wei)}
 

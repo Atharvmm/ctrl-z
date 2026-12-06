@@ -1,21 +1,27 @@
-import Phaser from "phaser";
+import * as Phaser from "phaser";
 import { foot } from "@/game/audio";
 import { useGame } from "@/game/store";
 import { ensureWorldTextures, installHero } from "@/game/sprites";
 import { BUILDINGS, CITY_NPCS, COLS, ROWS, TILE, tileAt, type Building } from "@/game/world";
-import { consumeInteract, pad } from "./controls";
+import { consumeInteract, movement } from "./controls";
+
+import type { Appearance, Facing } from "@/game/types";
+import { drawBuilding, drawPlaza, PLAZA_BENCHES } from "./art";
 
 type At = { x: number; y: number };
 
 export class CityScene extends Phaser.Scene {
   private player?: Phaser.Physics.Arcade.Sprite;
-  private keys?: Record<"up" | "down" | "left" | "right" | "shift" | "e", Phaser.Input.Keyboard.Key>;
   private spawn: At | null = null;
   private attract = false;
   private footstep = 0;
   private gloom?: Phaser.GameObjects.Rectangle;
   private buildings: { building: Building; art: Phaser.GameObjects.Graphics }[] = [];
   private revision = "";
+  private look?: Appearance;
+  private facing: Facing = "down";
+  private checkpoint = 0;
+  private citizens: Phaser.Physics.Arcade.Sprite[] = [];
 
   constructor() {
     super("city");
@@ -23,6 +29,10 @@ export class CityScene extends Phaser.Scene {
 
   init(data: { at?: At }) {
     this.spawn = data.at || null;
+    this.player = undefined;
+    this.revision = "";
+    this.checkpoint = 0;
+    this.citizens = [];
   }
 
   create() {
@@ -30,14 +40,17 @@ export class CityScene extends Phaser.Scene {
     const save = useGame.getState().save;
     this.attract = useGame.getState().phase !== "play" || !save;
     this.paintGround();
+    drawPlaza(this);
     this.paintBuildings();
     this.spawnCitizens();
     if (this.attract) this.scatterProps();
     this.cameras.main.setBounds(0, 0, COLS * TILE, ROWS * TILE);
-    this.gloom = this.add.rectangle(240, 135, 480, 270, 0x07110e, 0.28).setScrollFactor(0).setDepth(4000);
+    const { width, height } = this.scale.gameSize;
+    this.gloom = this.add.rectangle(width / 2, height / 2, width, height, 0x07110e, 0.18).setScrollFactor(0).setDepth(4000);
 
     if (this.attract) {
       const ghost = this.add.rectangle(24 * TILE, 17 * TILE, 4, 4, 0x000000, 0);
+      this.cameras.main.centerOn(ghost.x, ghost.y);
       this.cameras.main.startFollow(ghost, true, 0.04, 0.04);
       this.tweens.add({
         targets: ghost,
@@ -52,12 +65,16 @@ export class CityScene extends Phaser.Scene {
 
     const appearance = save!.appearance;
     installHero(this, appearance);
+    this.look = appearance;
+    this.facing = save!.facing;
     const at = this.spawn || (save!.place.kind === "city" ? { x: save!.place.x, y: save!.place.y } : { x: 5 * TILE + 8, y: 25 * TILE });
     this.player = this.physics.add.sprite(at.x, at.y, "hero", 0);
+    this.physics.world.setBounds(0, 0, COLS * TILE, ROWS * TILE);
     this.player.setCollideWorldBounds(true);
     this.player.setSize(8, 6);
     this.player.setOffset(4, 16);
-    this.player.play("idle-down");
+    this.player.play(`idle-${this.facing}`);
+    this.cameras.main.centerOn(at.x, at.y);
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.cameras.main.setDeadzone(40, 30);
 
@@ -72,47 +89,41 @@ export class CityScene extends Phaser.Scene {
       this.physics.add.existing(rect, true);
       walls.add(rect);
     }
+    for (const [x, y] of PLAZA_BENCHES) {
+      const bench = this.add.zone(x * TILE + 9, y * TILE + 4, 18, 6);
+      this.physics.add.existing(bench, true);
+      walls.add(bench);
+    }
     this.physics.add.collider(this.player, walls);
     this.scatterProps();
     this.blockWater();
 
-    const keyboard = this.input.keyboard!;
-    keyboard.addCapture(["W", "A", "S", "D", "UP", "DOWN", "LEFT", "RIGHT", "SPACE", "SHIFT", "E"]);
-    const arrows = keyboard.addKeys("UP,DOWN,LEFT,RIGHT") as Record<string, Phaser.Input.Keyboard.Key>;
-    this.keys = {
-      up: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W),
-      down: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S),
-      left: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A),
-      right: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D),
-      shift: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT),
-      e: keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E),
-    };
-    this.arrows = arrows;
-    this.syncLook();
+    this.freePlayer();
   }
-
-  private arrows?: Record<string, Phaser.Input.Keyboard.Key>;
 
   private paintGround() {
     const rt = this.add.renderTexture(0, 0, COLS * TILE, ROWS * TILE).setOrigin(0, 0).setDepth(0);
+    rt.beginDraw();
     for (let y = 0; y < ROWS; y += 1) {
       for (let x = 0; x < COLS; x += 1) {
-        rt.draw(tileAt(x, y), x * TILE, y * TILE);
+        rt.batchDraw(tileAt(x, y), x * TILE, y * TILE);
       }
     }
+    rt.endDraw();
   }
 
   private paintBuildings() {
     this.buildings = BUILDINGS.map((building) => {
       const art = this.add.graphics().setDepth(building.y * TILE + building.h * TILE);
       this.add
-        .text((building.x + building.w / 2) * TILE, building.y * TILE - 2, building.name.toUpperCase(), {
+        .text((building.x + building.w / 2) * TILE, building.y * TILE + 14, building.name.toUpperCase(), {
           fontFamily: "monospace",
           fontSize: "8px",
           color: "#F7F5E9",
           resolution: 4,
         })
         .setOrigin(0.5, 1)
+        .setShadow(1, 1, "#07110e", 0, true, true)
         .setDepth(building.y * TILE + building.h * TILE + 2);
       return { building, art };
     });
@@ -125,31 +136,25 @@ export class CityScene extends Phaser.Scene {
       const { building, art } = entry;
       art.clear();
       const state = districtState(building, save?.missions, save?.dawn);
-      const color = state === "lit" ? building.color : state === "dim" ? darken(building.color) : 0x1a2420;
-      art.fillStyle(color, 1);
-      art.fillRect(building.x * TILE, building.y * TILE, building.w * TILE, building.h * TILE);
-      art.fillStyle(0x14231e, 1);
-      art.fillRect(building.x * TILE, building.y * TILE, building.w * TILE, 5);
-      const win = state === "lit" ? 0xc5fa83 : state === "dim" ? 0x6d7a55 : 0x101614;
-      for (let col = 1; col < building.w - 1; col += 2) {
-        art.fillStyle(win, 1);
-        art.fillRect(building.x * TILE + col * TILE + 4, building.y * TILE + 10, 6, 5);
-      }
-      art.fillStyle(0xf7f5e9, 1);
-      art.fillRect(building.door.x * TILE + 4, building.door.y * TILE + 2, 8, 12);
+      drawBuilding(art, building, state);
+
     }
   }
 
   private scatterProps() {
-    for (let i = 0; i < 28; i += 1) {
-      const x = 2 + ((i * 7) % (COLS - 4));
-      const y = 2 + ((i * 5) % (ROWS - 4));
+    const planted = new Set<string>();
+    for (let i = 0; i < 140; i += 1) {
+      const x = 2 + ((i * 7 + Math.floor(i / 13) * 3) % (COLS - 4));
+      const y = 2 + ((i * 11) % (ROWS - 4));
+      if (planted.has(`${x},${y}`)) continue;
+      planted.add(`${x},${y}`);
       if (tileAt(x, y) !== "grass" && tileAt(x, y) !== "dark") continue;
-      if (insideBuilding(x, y)) continue;
+      if (insideBuilding(x, y) || BUILDINGS.some(({ door }) => Math.abs(door.x - x) <= 1 && Math.abs(door.y - y) <= 2)) continue;
       const tree = this.add.image(x * TILE + 8, y * TILE + 8, "tree").setOrigin(0.5, 1).setDepth(y * TILE + 16);
       if (this.player) {
-        this.physics.add.existing(tree, true);
-        this.physics.add.collider(this.player, tree);
+        const trunk = this.add.zone(tree.x, tree.y - 2, 6, 5);
+        this.physics.add.existing(trunk, true);
+        this.physics.add.collider(this.player, trunk);
       }
     }
     for (let x = 4; x < COLS - 2; x += 6) {
@@ -168,83 +173,74 @@ export class CityScene extends Phaser.Scene {
       sprite.setCollideWorldBounds(false);
       sprite.setData("home", new Phaser.Math.Vector2(citizen.x * TILE, citizen.y * TILE));
       sprite.setData("npc", citizen.id);
+      this.citizens.push(sprite);
     }
   }
 
-  update(_time: number, delta: number) {
-    const save = useGame.getState().save;
-    const revision = save ? `${save.dawn}:${Object.values(save.missions).join("")}:${save.appearance.hair}:${save.appearance.outfit}:${save.appearance.headwear}:${save.appearance.eyewear}:${save.appearance.topColor}` : "";
+  update(time: number) {
+    const state = useGame.getState();
+    const save = state.save;
+    const revision = save ? `${save.dawn}:${Object.values(save.missions).join("")}` : "";
     if (revision !== this.revision) {
       this.revision = revision;
       this.redrawBuildings();
-      if (this.gloom) this.gloom.setAlpha(save?.dawn ? 0.05 : 0.28);
-      if (this.player && save) {
-        installHero(this, save.appearance);
-        this.player.setTexture("hero", 0);
-      }
+      if (this.gloom) this.tweens.add({ targets: this.gloom, alpha: save?.dawn ? 0.025 : 0.18, duration: 650 });
     }
-
-    const kids = this.children.list.filter((child) => child.getData && child.getData("home")) as Phaser.Physics.Arcade.Sprite[];
-    for (const citizen of kids) {
+    for (const citizen of this.citizens) {
       const home = citizen.getData("home") as Phaser.Math.Vector2;
-      if (Phaser.Math.Distance.Between(citizen.x, citizen.y, home.x, home.y) > 42) {
-        citizen.setVelocity(home.x - citizen.x, home.y - citizen.y);
-        const scale = 18 / Math.hypot(citizen.body?.velocity.x || 1, citizen.body?.velocity.y || 1);
-        citizen.setVelocity((home.x - citizen.x) * 0.4, (home.y - citizen.y) * 0.4);
-        void scale;
+      if (Phaser.Math.Distance.Between(citizen.x, citizen.y, home.x, home.y) > 22) {
+        citizen.setVelocity((home.x - citizen.x) * 0.55, (home.y - citizen.y) * 0.55);
       }
       citizen.setDepth(citizen.y);
     }
-
-    if (!this.player || !this.keys || this.attract) return;
-    this.freePlayer();
-    const locked = useGame.getState().phase !== "play" || useGame.getState().overlay !== null;
-    if (locked) {
-      this.player.setVelocity(0, 0);
-      const facing = useGame.getState().save?.facing || "down";
-      this.player.play(`idle-${facing}`, true);
-      useGame.getState().setHint("");
+    const player = this.player;
+    if (!player || !save || this.attract) return;
+    if (save.appearance !== this.look) {
+      player.anims.stop();
+      installHero(this, save.appearance);
+      player.setTexture("hero", 0);
+      this.look = save.appearance;
+    }
+    if (state.phase !== "play" || state.overlay) {
+      player.setVelocity(0, 0);
+      player.play(`idle-${this.facing}`, true);
+      this.savePosition();
       return;
     }
-
-    const up = this.keys.up.isDown || this.arrows?.UP.isDown;
-    const down = this.keys.down.isDown || this.arrows?.DOWN.isDown;
-    const left = this.keys.left.isDown || this.arrows?.LEFT.isDown;
-    const right = this.keys.right.isDown || this.arrows?.RIGHT.isDown;
-    let vx = (right ? 1 : 0) - (left ? 1 : 0) + pad.x;
-    let vy = (down ? 1 : 0) - (up ? 1 : 0) + pad.y;
-    const mag = Math.hypot(vx, vy) || 1;
-    vx /= mag;
-    vy /= mag;
-    if (Math.abs(pad.x) < 0.15 && Math.abs(pad.y) < 0.15 && !left && !right && !up && !down) {
-      vx = 0;
-      vy = 0;
-    }
-    const run = this.keys.shift.isDown || pad.run;
-    const speed = run && (vx || vy) ? 108 : 64;
-    this.player.setVelocity(vx * speed, vy * speed);
-    this.player.setDepth(this.player.y);
-
-    let facing = useGame.getState().save?.facing || "down";
-    if (Math.abs(vx) > Math.abs(vy) && vx !== 0) facing = vx > 0 ? "right" : "left";
-    else if (vy !== 0) facing = vy > 0 ? "down" : "up";
-    this.player.play(vx || vy ? `walk-${facing}` : `idle-${facing}`, true);
-    if ((vx || vy) && this.time.now - this.footstep > (run ? 180 : 280)) {
-      this.footstep = this.time.now;
+    const step = movement(this.facing);
+    this.facing = step.facing;
+    const moving = Boolean(step.x || step.y);
+    const speed = step.run ? 108 : 64;
+    player.setVelocity(step.x * speed, step.y * speed).setDepth(player.y);
+    player.play(`${moving ? "walk" : "idle"}-${this.facing}`, true);
+    player.anims.timeScale = step.run ? 1.65 : 1;
+    if (moving && time - this.footstep > (step.run ? 180 : 280)) {
+      this.footstep = time;
       foot();
     }
-
-    const hit = nearest(this.player.x, this.player.y);
-    useGame.getState().setHint(hit ? `E  ${hit.label}` : "");
-    const pressed = Phaser.Input.Keyboard.JustDown(this.keys.e) || consumeInteract();
-    if (pressed && hit) this.use(hit);
-
-    if (this.time.now % 800 < delta) {
-      useGame.getState().movePlace({ kind: "city", x: this.player.x, y: this.player.y });
-      useGame.getState().patch((next) => {
-        next.facing = facing;
-      });
+    const hit = nearest(player.x, player.y, this.citizens);
+    state.setHint(hit ? `E  ${hit.label}` : "");
+    if (consumeInteract() && hit) {
+      this.savePosition();
+      this.use(hit);
+      return;
     }
+    if (time >= this.checkpoint) {
+      this.checkpoint = time + 450;
+      this.savePosition();
+    }
+  }
+
+  private savePosition() {
+    const player = this.player;
+    const state = useGame.getState();
+    const place = state.save?.place;
+    if (!player || place?.kind !== "city" ||
+        (place.x === player.x && place.y === player.y && state.save?.facing === this.facing)) return;
+    state.patch((next) => {
+      next.place = { kind: "city", x: player.x, y: player.y };
+      next.facing = this.facing;
+    });
   }
 
   private freePlayer() {
@@ -299,42 +295,35 @@ export class CityScene extends Phaser.Scene {
     }
   }
 
-  private syncLook() {
-    const save = useGame.getState().save;
-    if (this.gloom) this.gloom.setAlpha(save?.dawn ? 0.05 : 0.28);
-  }
 }
 
 function insideBuilding(x: number, y: number) {
   return BUILDINGS.some((building) => x >= building.x && x < building.x + building.w && y >= building.y && y < building.y + building.h);
 }
 
-function darken(color: number) {
-  const r = Math.floor(((color >> 16) & 255) * 0.45);
-  const g = Math.floor(((color >> 8) & 255) * 0.45);
-  const b = Math.floor((color & 255) * 0.45);
-  return (r << 16) + (g << 8) + b;
-}
-
 function districtState(building: Building, missions: { guardian: boolean; broker: boolean; ens: boolean; swap: boolean; monolith: boolean } | undefined, dawn?: boolean) {
+  if (building.id === "swap") return missions?.swap ? "lit" : "dim";
   if (dawn) return "lit";
   if (!missions) return "dim";
   if (building.id === "vault") return missions.guardian ? "lit" : "dim";
   if (building.id === "exchange") return missions.broker ? "lit" : missions.guardian ? "dim" : "dark";
   if (building.id === "hq") return missions.ens ? "lit" : missions.broker ? "dim" : "dark";
-  if (building.id === "swap") return missions.swap ? "lit" : "dim";
   if (building.id === "monolith") return "dark";
   if (building.id === "studio") return missions.broker ? "lit" : "dim";
   return "lit";
 }
 
-function nearest(x: number, y: number): { kind: "door" | "npc"; id: string; label: string } | null {
+function nearest(x: number, y: number, citizens: Phaser.Physics.Arcade.Sprite[]): { kind: "door" | "npc"; id: string; label: string } | null {
   let best: { kind: "door" | "npc"; id: string; label: string; d: number } | null = null;
   for (const building of BUILDINGS) {
     const dx = building.door.x * TILE + 8 - x;
     const dy = building.door.y * TILE + 12 - y;
     const d = Math.hypot(dx, dy);
     if (d < 22 && (!best || d < best.d)) best = { kind: "door", id: building.id, label: building.name, d };
+  }
+  for (const citizen of citizens) {
+    const d = Math.hypot(citizen.x - x, citizen.y - y);
+    if (d < 15 && (!best || d < best.d)) best = { kind: "npc", label: "Citizen", id: citizen.getData("npc"), d };
   }
   return best ? { kind: best.kind, id: best.id, label: best.label } : null;
 }

@@ -3,12 +3,12 @@
 import { motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { blip, startMusic, unlock } from "@/game/audio";
-import { authorizeRefund, discover, inspectRefund, loadHistory, loadWallet, negotiate, quoteSwap, settleResale, studioStatus, verifyMonolith } from "@/game/missions";
+import { authorizeRefund, campaignListing, discover, inspectRefund, loadHistory, loadWallet, negotiate, prepareRefund, prepareSettlement, quoteSwap, settleResale, studioStatus, verifyMonolith } from "@/game/missions";
 import { enterWorld, createGame } from "@/game/phaser/createGame";
-import { pad } from "@/game/phaser/controls";
+import { bindWorldControls, pad } from "@/game/phaser/controls";
 import type { ResultSpec } from "@/game/store";
 import { useGame } from "@/game/store";
-import { paintPreview } from "@/game/sprites";
+import { paintAgentPortrait, paintPreview } from "@/game/sprites";
 import type { ReactNode } from "react";
 import {
   ACCESSORIES,
@@ -30,8 +30,8 @@ import {
   type Appearance,
   type Facing,
 } from "@/game/types";
-import { BUILDINGS } from "@/game/world";
-import type { Activity, Dashboard } from "@/lib/types";
+import { BUILDINGS, COLS, ROWS, TILE, doorPoint } from "@/game/world";
+import type { Activity, Dashboard, Listing } from "@/lib/types";
 
 const LINES = [
   { k: "Aurelia, before", t: "They told us money would move freely." },
@@ -52,6 +52,20 @@ export default function GameApp() {
 
   useEffect(() => {
     hydrate();
+    const resume = new URLSearchParams(window.location.search).get("resume") === "1";
+    if (!resume || !useGame.getState().continueGame()) return;
+
+    const resumeMusic = () => {
+      window.removeEventListener("pointerdown", resumeMusic);
+      window.removeEventListener("keydown", resumeMusic);
+      if (useGame.getState().phase === "play") startMusic();
+    };
+    window.addEventListener("pointerdown", resumeMusic);
+    window.addEventListener("keydown", resumeMusic);
+    return () => {
+      window.removeEventListener("pointerdown", resumeMusic);
+      window.removeEventListener("keydown", resumeMusic);
+    };
   }, [hydrate]);
 
   useEffect(() => {
@@ -67,15 +81,16 @@ export default function GameApp() {
   }, []);
 
   useEffect(() => {
-    if (phase === "play" && gameRef.current) enterWorld(gameRef.current);
+    if (gameRef.current) enterWorld(gameRef.current, phase);
   }, [phase]);
 
   useEffect(() => {
+    const releaseWorldControls = bindWorldControls();
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (event.repeat || event.metaKey || event.ctrlKey || target?.closest("input, textarea, select, [contenteditable]")) return;
       const state = useGame.getState();
-      if (state.phase !== "play") return;
+      if (state.phase !== "play" || state.pending) return;
       if (event.key === "Escape") {
         state.setOverlay(state.overlay ? null : "pause");
       } else if (event.key.toLowerCase() === "i" && !state.overlay) state.setOverlay("inventory");
@@ -84,7 +99,7 @@ export default function GameApp() {
       else if (event.key.toLowerCase() === "c" && !state.overlay) state.setPhoneTab("messages");
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => { releaseWorldControls(); window.removeEventListener("keydown", onKey); };
   }, []);
 
   return (
@@ -104,14 +119,14 @@ function Menu({ hasSave }: { hasSave: boolean }) {
   const setOverlay = useGame((s) => s.setOverlay);
   const overlay = useGame((s) => s.overlay);
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-[#07110ecc] p-4">
-      <div className="pixel-panel w-full max-w-xl p-6 md:p-8">
+    <div className="game-title absolute inset-0 z-20 flex items-end overflow-auto p-4 sm:items-center sm:p-10">
+      <div className="game-title-card pixel-panel w-full max-w-md p-6 md:p-8">
         <p className="font-pixel text-[10px] tracking-wide text-[#C5FA83]">2089 · AURELIA</p>
         <h1 className="mt-3 font-serif text-4xl leading-none text-[#F7F5E9] md:text-5xl">RECLAIM</h1>
         <p className="mt-2 font-serif text-2xl text-[#D4A853]">The Lost Economy</p>
         <p className="mt-3 max-w-md text-sm leading-relaxed text-[#d5d0c3]">Ctrl+Z for spending. Nothing spent should be lost forever.</p>
         <div className="mt-6 grid gap-2">
-          <MenuButton onClick={() => { unlock(); startMusic(); blip(); beginNew(); }}>New game</MenuButton>
+          <MenuButton onClick={() => { if (hasSave && !window.confirm("Start a new commander? Your current commander is kept until you enter Aurelia.")) return; unlock(); startMusic(); blip(); beginNew(); }}>New game</MenuButton>
           <MenuButton disabled={!hasSave} onClick={() => { unlock(); startMusic(); blip(); continueGame(); }}>Continue</MenuButton>
           <MenuButton onClick={() => setOverlay("how")}>How to play</MenuButton>
           <MenuButton onClick={() => setOverlay("settings")}>Settings</MenuButton>
@@ -197,29 +212,35 @@ function Creator() {
   const [error, setError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frame = useRef(0);
+  const updateFace = (change: Partial<Appearance>) => {
+    setDir("down");
+    setDraft(change);
+  };
 
   useEffect(() => {
-    let timer = 0;
-    const tick = () => {
-      frame.current = (frame.current + 1) % 2;
+    const paint = () => {
       if (canvasRef.current) paintPreview(canvasRef.current, draft, dir, frame.current);
-      timer = window.setTimeout(tick, 420);
     };
-    tick();
-    return () => window.clearTimeout(timer);
+    paint();
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = window.setInterval(() => {
+      frame.current = (frame.current + 1) % 3;
+      paint();
+    }, 420);
+    return () => window.clearInterval(timer);
   }, [draft, dir]);
 
   return (
     <div className="absolute inset-0 z-30 overflow-auto bg-[#14231e] p-4 md:p-8">
       <div className="mx-auto grid max-w-5xl gap-4 md:grid-cols-[280px_1fr]">
-        <div className="pixel-panel flex flex-col items-center p-4">
-          <canvas ref={canvasRef} width={128} height={192} className="h-48 w-32" />
-          <div className="mt-3 flex gap-2 text-xs">
+        <div className="pixel-panel sticky top-0 z-10 flex items-center justify-center gap-3 p-3 md:static md:flex-col md:justify-start md:p-4">
+          <canvas ref={canvasRef} width={128} height={192} role="img" aria-label="Avatar preview" className="avatar-preview h-24 w-16 shrink-0 md:h-48 md:w-32" />
+          <div className="flex flex-wrap justify-center gap-2 text-xs md:mt-3">
             {(["left", "down", "up", "right"] as Facing[]).map((item) => (
-              <button key={item} type="button" className={chip(dir === item)} onClick={() => setDir(item)}>{item}</button>
+              <button key={item} type="button" aria-pressed={dir === item} className={chip(dir === item)} onClick={() => setDir(item)}>{item}</button>
             ))}
           </div>
-          <p className="mt-3 text-center text-xs text-[#d5d0c3]">Idle preview. The same layers are what walk through Aurelia.</p>
+          <p className="mt-3 hidden text-center text-xs text-[#d5d0c3] md:block">Idle preview</p>
         </div>
         <div className="pixel-panel p-4">
           <p className="text-xs uppercase tracking-[0.16em] text-[#C5FA83]">Commander identification</p>
@@ -231,7 +252,7 @@ function Creator() {
           />
           <div className="mt-3 flex flex-wrap gap-2">
             {(["body", "hair", "clothes", "gear"] as const).map((item) => (
-              <button key={item} type="button" className={chip(tab === item)} onClick={() => setTab(item)}>{item}</button>
+              <button key={item} type="button" aria-pressed={tab === item} className={chip(tab === item)} onClick={() => setTab(item)}>{item}</button>
             ))}
           </div>
           <div className="mt-4 space-y-4 text-sm">
@@ -239,32 +260,35 @@ function Creator() {
               <>
                 <Picker label="Body" value={draft.gender} options={["female", "male"]} onChange={(gender) => setDraft({ gender: gender as Appearance["gender"] })} />
                 <Swatches label="Skin" colors={SKIN} value={draft.skin} onChange={(skin) => setDraft({ skin })} />
-                <Swatches label="Eyes" colors={EYE_COLORS} value={draft.eyes} onChange={(eyes) => setDraft({ eyes })} />
-                <Picker label="Brows" value={String(draft.brows)} options={BROWS.map(String)} display={BROWS} onChange={(value) => setDraft({ brows: Number(value) })} />
-                <Picker label="Expression" value={String(draft.expression)} options={EXPRESSIONS.map(String)} display={EXPRESSIONS} onChange={(value) => setDraft({ expression: Number(value) })} />
-                <Picker label="Facial hair" value={String(draft.facialHair)} options={FACIAL.map(String)} display={FACIAL} onChange={(value) => setDraft({ facialHair: Number(value) })} />
+                <Swatches label="Eyes" colors={EYE_COLORS} value={draft.eyes} onChange={(eyes) => updateFace({ eyes })} />
+                <IndexPicker label="Brows" value={draft.brows} options={BROWS} onChange={(brows) => updateFace({ brows })} />
+                <IndexPicker label="Expression" value={draft.expression} options={EXPRESSIONS} onChange={(expression) => updateFace({ expression })} />
+                <IndexPicker label="Facial hair" value={draft.facialHair} options={FACIAL} onChange={(facialHair) => updateFace({ facialHair })} />
+                {draft.eyewear > 0 || draft.headwear === 6 ? (
+                  <p className="text-xs text-[#d5d0c3]">Eyewear and helmets can cover parts of the face.</p>
+                ) : null}
               </>
             ) : null}
             {tab === "hair" ? (
               <>
-                <Picker label="Hair" value={String(draft.hair)} options={HAIR.map(String)} display={HAIR} onChange={(value) => setDraft({ hair: Number(value) })} />
+                <IndexPicker label="Hair" value={draft.hair} options={HAIR} onChange={(hair) => setDraft({ hair })} />
                 <Swatches label="Hair colour" colors={HAIR_COLORS} value={draft.hairColor} onChange={(hairColor) => setDraft({ hairColor })} />
               </>
             ) : null}
             {tab === "clothes" ? (
               <>
-                <Picker label="Outfit" value={String(draft.outfit)} options={OUTFITS.map(String)} display={OUTFITS} onChange={(value) => setDraft({ outfit: Number(value) })} />
+                <IndexPicker label="Outfit" value={draft.outfit} options={OUTFITS} onChange={(outfit) => setDraft({ outfit })} />
                 <Swatches label="Top" colors={CLOTH_COLORS} value={draft.topColor} onChange={(topColor) => setDraft({ topColor })} />
                 <Swatches label="Bottom" colors={CLOTH_COLORS} value={draft.bottomColor} onChange={(bottomColor) => setDraft({ bottomColor })} />
-                <Picker label="Shoes" value={String(draft.shoes)} options={SHOES.map(String)} display={SHOES} onChange={(value) => setDraft({ shoes: Number(value) })} />
+                <IndexPicker label="Shoes" value={draft.shoes} options={SHOES} onChange={(shoes) => setDraft({ shoes })} />
                 <Swatches label="Shoe colour" colors={SHOE_COLORS} value={draft.shoeColor} onChange={(shoeColor) => setDraft({ shoeColor })} />
               </>
             ) : null}
             {tab === "gear" ? (
               <>
-                <Picker label="Headwear" value={String(draft.headwear)} options={HEADWEAR.map(String)} display={HEADWEAR} onChange={(value) => setDraft({ headwear: Number(value) })} />
-                <Picker label="Eyewear" value={String(draft.eyewear)} options={EYEWEAR.map(String)} display={EYEWEAR} onChange={(value) => setDraft({ eyewear: Number(value) })} />
-                <Picker label="Accessory" value={String(draft.accessory)} options={ACCESSORIES.map(String)} display={ACCESSORIES} onChange={(value) => setDraft({ accessory: Number(value) })} />
+                <IndexPicker label="Headwear" value={draft.headwear} options={HEADWEAR} onChange={(headwear) => setDraft({ headwear })} />
+                <IndexPicker label="Eyewear" value={draft.eyewear} options={EYEWEAR} onChange={(eyewear) => updateFace({ eyewear })} />
+                <IndexPicker label="Accessory" value={draft.accessory} options={ACCESSORIES} onChange={(accessory) => setDraft({ accessory })} />
               </>
             ) : null}
           </div>
@@ -305,23 +329,24 @@ function PlayHud() {
   const rank = rankFor(save.xp);
   return (
     <>
-      <div className="pointer-events-none absolute inset-0 z-20">
+      <div inert={Boolean(overlay)} className="pointer-events-none absolute inset-0 z-20">
         <div className="flex items-start justify-between p-3 md:p-4">
           <div className="pixel-panel pointer-events-auto min-w-[9.5rem] px-3 py-2">
             <p className="text-sm">{save.appearance.name}</p>
             <p className="text-[10px] uppercase tracking-wide text-[#C5FA83]">Lv {rank.level} · {rank.name}</p>
             <div className="mt-1 h-1.5 w-28 bg-[#07110e]"><span className="block h-full bg-[#C5FA83]" style={{ width: `${Math.round(rank.progress * 100)}%` }} /></div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-1.5">
             <HudButton onClick={() => setPhoneTab("wallet")}>Wallet</HudButton>
             <HudButton onClick={() => setPhoneTab("messages")}>Comms</HudButton>
             <HudButton onClick={() => setOverlay("map")}>Map</HudButton>
+            <span className="md:hidden"><HudButton onClick={() => setOverlay("inventory")}>Gear</HudButton></span>
             <HudButton onClick={() => setOverlay("pause")}>Menu</HudButton>
           </div>
         </div>
         <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-3 md:bottom-4 md:left-4 md:right-4">
           <div className="pixel-panel max-w-xs px-3 py-2 text-xs leading-relaxed">{save.objective}</div>
-          <div className="pixel-panel px-3 py-2 text-xs">{hint || "WASD to move · E to talk"}</div>
+          <div className="pixel-panel hidden px-3 py-2 text-xs md:block">{hint || "WASD to move · E to interact"}</div>
           <div className="hidden gap-2 md:flex">
             <HudButton onClick={() => setOverlay("inventory")}>Inventory</HudButton>
             <HudButton onClick={() => setPhoneTab("missions")}>Journal</HudButton>
@@ -329,7 +354,7 @@ function PlayHud() {
         </div>
         {banner ? <div className="absolute left-1/2 top-20 max-w-md -translate-x-1/2 pixel-panel px-4 py-3 text-sm">{banner}</div> : null}
       </div>
-      <Joystick />
+      {!overlay ? <Joystick hint={hint} /> : null}
       {overlay ? <PlayOverlay /> : null}
     </>
   );
@@ -343,39 +368,44 @@ function HudButton({ children, onClick }: { children: string; onClick: () => voi
   );
 }
 
-function Joystick() {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const point = (event: PointerEvent) => {
-      const rect = node.getBoundingClientRect();
-      const x = (event.clientX - rect.left) / rect.width - 0.5;
-      const y = (event.clientY - rect.top) / rect.height - 0.5;
-      pad.x = Math.max(-1, Math.min(1, x * 2));
-      pad.y = Math.max(-1, Math.min(1, y * 2));
-    };
-    const end = () => {
-      pad.x = 0;
-      pad.y = 0;
-    };
-    node.addEventListener("pointerdown", point);
-    node.addEventListener("pointermove", (event) => {
-      if (event.buttons) point(event);
-    });
-    node.addEventListener("pointerup", end);
-    node.addEventListener("pointerleave", end);
-    return () => {
-      node.removeEventListener("pointerdown", point);
-      node.removeEventListener("pointerup", end);
-    };
-  }, []);
+function Joystick({ hint }: { hint: string }) {
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  const pointer = useRef<number | null>(null);
+  const update = (event: React.PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - rect.left - rect.width / 2) / 31;
+    const y = (event.clientY - rect.top - rect.height / 2) / 31;
+    const length = Math.max(1, Math.hypot(x, y));
+    pad.x = x / length;
+    pad.y = y / length;
+    pad.run = Math.hypot(x, y) > 1.25;
+    setPosition({ x: pad.x * 26, y: pad.y * 26 });
+  };
+  const reset = () => {
+    pointer.current = null;
+    pad.x = pad.y = 0;
+    pad.run = false;
+    setPosition({ x: 0, y: 0 });
+  };
+  useEffect(() => () => { pad.x = pad.y = 0; pad.run = false; }, []);
   return (
-    <div className="absolute bottom-24 left-4 z-20 flex items-end gap-4 md:hidden">
-      <div ref={ref} className="h-24 w-24 rounded-full border border-[#C5FA83] bg-[#14231ecc]" />
-      <button type="button" className="h-16 w-16 rounded-full bg-[#C5FA83] text-xs text-[#14231e]" onPointerDown={() => { pad.interact = true; }}>
-        E
-      </button>
+    <div className="game-touch pointer-events-none absolute inset-x-4 bottom-20 z-20 flex items-end justify-between">
+      <div className="game-stick pointer-events-auto relative grid h-24 w-24 touch-none place-items-center rounded-full"
+        aria-label="Movement joystick"
+        onPointerDown={(event) => {
+          if (pointer.current !== null) return;
+          pointer.current = event.pointerId;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          update(event);
+        }}
+        onPointerMove={(event) => { if (pointer.current === event.pointerId) update(event); }}
+        onLostPointerCapture={reset} onPointerCancel={reset}
+      >
+        <span className="game-stick-thumb h-10 w-10 rounded-full" style={{ transform: `translate(${position.x}px, ${position.y}px)` }} />
+      </div>
+      {hint ? <button type="button" className="pointer-events-auto min-h-12 max-w-40 touch-manipulation border border-[#C5FA83] bg-[#C5FA83] px-4 py-2 text-sm text-[#14231e]" onClick={() => { pad.interact = true; }}>
+        {hint.replace(/^E\s*/, "")}
+      </button> : null}
     </div>
   );
 }
@@ -384,6 +414,7 @@ function PlayOverlay() {
   const overlay = useGame((s) => s.overlay);
   if (overlay === "dialogue") return <DialogueBox />;
   if (overlay === "confirm") return <ConfirmBox />;
+  if (overlay === "broker") return <BrokerBox />;
   if (overlay === "result") return <ResultBox />;
   if (overlay === "pause") return <PauseBox />;
   if (overlay === "inventory") return <InventoryBox />;
@@ -397,31 +428,52 @@ function PlayOverlay() {
 
 function DialogueBox() {
   const dialogue = useGame((s) => s.dialogue);
-  const [shown, setShown] = useState("");
   const [busy, setBusy] = useState(false);
+  const [revealed, setRevealed] = useState(0);
+  const portrait = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    setShown("");
     if (!dialogue) return;
-    let index = 0;
+    if (portrait.current) paintAgentPortrait(portrait.current, dialogue.speaker);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setRevealed(dialogue.text.length);
+      return;
+    }
+    setRevealed(0);
+    const started = performance.now();
     const timer = window.setInterval(() => {
-      index += 1;
-      setShown(dialogue.text.slice(0, index));
-      if (index >= dialogue.text.length) window.clearInterval(timer);
-    }, 16);
+      const count = Math.floor((performance.now() - started) / 9);
+      setRevealed((current) => Math.max(current, count));
+      if (count >= dialogue.text.length) window.clearInterval(timer);
+    }, 32);
     return () => window.clearInterval(timer);
   }, [dialogue]);
   if (!dialogue) return null;
   return (
     <div className="absolute inset-x-0 bottom-0 z-30 p-4">
       <div className="pixel-panel mx-auto max-w-3xl p-4">
-        <div className="flex items-center justify-between">
-          <p className="text-xs uppercase tracking-[0.16em] text-[#C5FA83]">{dialogue.speaker}</p>
-          <button type="button" className="text-xs text-[#d5d0c3]" onClick={() => setShown(dialogue.text)}>Skip</button>
+        <div className="flex items-start gap-3">
+          <canvas ref={portrait} width={32} height={32} aria-hidden="true" className="game-portrait h-12 w-12 shrink-0 border border-[#386641] sm:h-16 sm:w-16" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-xs uppercase tracking-[0.16em] text-[#C5FA83]">{dialogue.speaker}</p>
+              {busy ? <span role="status" className="text-xs text-[#d5d0c3]">Checking the ledger…</span> :
+                revealed < dialogue.text.length ? <button type="button" className="shrink-0 text-xs underline" onClick={() => setRevealed(dialogue.text.length)}>Show text</button> : null}
+            </div>
+            <p className="relative mt-2 text-sm leading-relaxed">
+              <span className="invisible" aria-hidden="true">{dialogue.text}</span>
+              <span className="absolute inset-0" aria-hidden="true">{dialogue.text.slice(0, revealed)}</span>
+              <span className="sr-only">{dialogue.text}</span>
+            </p>
+          </div>
         </div>
-        <p className="mt-2 min-h-16 text-sm leading-relaxed">{shown}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           {dialogue.choices.map((choice) => (
-            <button key={choice.label} type="button" disabled={busy} className="border border-[#C5FA83] px-3 py-2 text-xs disabled:opacity-50" onClick={() => { setBusy(true); void runChoice(choice.action, choice.name).finally(() => setBusy(false)); }}>
+            <button key={choice.label} type="button" disabled={busy} className="border border-[#C5FA83] px-3 py-2 text-xs disabled:opacity-50" onClick={() => {
+              if (useGame.getState().pending) return;
+              useGame.setState({ pending: true });
+              setBusy(true);
+              void runChoice(choice.action, choice.name).finally(() => { useGame.setState({ pending: false }); setBusy(false); });
+            }}>
               {choice.label}
             </button>
           ))}
@@ -452,12 +504,7 @@ async function runChoice(action?: string, name?: string) {
     return;
   }
   if (action === "studio") {
-    state.setOverlay(null);
-    try {
-      state.openResult(await studioStatus());
-    } catch (error) {
-      state.openResult(fail(error));
-    }
+    state.setOverlay("studio");
     return;
   }
   if (action === "inspect-refund") {
@@ -470,43 +517,15 @@ async function runChoice(action?: string, name?: string) {
     return;
   }
   if (action === "confirm-refund") {
-    state.openConfirm({
-      title: "Authorize Guardian",
-      note: "This uses Alice Chen's prepared payment. Your commander name is what the city calls you. The refund still has to pass the deadline check.",
-      action: "refund",
-      rows: [
-        { label: "Asset", value: "Priority onboarding escrow" },
-        { label: "Amount", value: "100.00 HBAR" },
-        { label: "Network", value: "Hedera testnet, or the coordinator if no hash is returned" },
-        { label: "Fees", value: "None" },
-        { label: "Recipient", value: "Alice Chen" },
-        { label: "Result", value: "The full amount returns if delivery never came" },
-      ],
-    });
-    return;
-  }
-  if (action === "confirm-settle") {
-    state.openConfirm({
-      title: "Approve the resale",
-      note: "Lane, Moss, and Bob are simulated buyers. The transfer itself is checked by the same rules as the marketplace contract, and Studio access is checked on the server.",
-      action: "settle",
-      rows: [
-        { label: "Asset", value: "Annual Pro access pass" },
-        { label: "Amount", value: "64.00 HBAR" },
-        { label: "Network", value: "Coordinator marketplace, matching RecoveryMarketplace" },
-        { label: "Fees", value: "1.28 HBAR to the broker" },
-        { label: "Recipient", value: "Alice receives 62.72 HBAR. Bob receives the pass." },
-        { label: "Result", value: "Alice loses Studio. Bob gains it." },
-      ],
-    });
-    return;
-  }
-  if (action === "run-broker") {
     try {
-      state.openResult(await negotiate());
+      state.openConfirm(await prepareRefund());
     } catch (error) {
       state.openResult(fail(error));
     }
+    return;
+  }
+  if (action === "broker") {
+    state.setOverlay("broker");
     return;
   }
   if (action === "resolve" && name) {
@@ -525,7 +544,7 @@ async function runChoice(action?: string, name?: string) {
     try {
       const result = await quoteSwap();
       state.openResult(result);
-      if (result.ok) state.finishMission("swap", 80, null, "The Swap Bank is online. The Monolith is the last door.", "A real Uniswap quote came back.");
+      if (result.ok) state.toast("Uniswap returned a quote. A completed swap is still required to restore the bank.");
     } catch (error) {
       state.openResult(fail(error));
     }
@@ -553,6 +572,65 @@ function fail(error: unknown): ResultSpec {
   };
 }
 
+function BrokerBox() {
+  const [listing, setListing] = useState<Listing | null>(null);
+  const [minimum, setMinimum] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    let active = true;
+    campaignListing().then((result) => {
+      if (!active) return;
+      setListing(result);
+      setMinimum(result.minPrice);
+    }).catch((error: Error) => { if (active) setMessage(error.message); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, []);
+  const canSettle = listing && ["accepted", "funded", "settled"].includes(listing.status);
+  return (
+    <Sheet title="Broker’s offer board" kicker="The Exchange">
+      {loadingNotice(busy)}
+      {listing ? <>
+        <p className="text-sm">{listing.product} · {listing.remaining} HBAR of term remaining</p>
+        <ul className="my-3 space-y-1 text-sm">
+          {listing.offers.map((offer) => (
+            <li key={offer.id} className="flex justify-between gap-3 border-b border-[#386641] py-2">
+              <span>{offer.buyer}{offer.id === listing.acceptedOfferId ? " · Accepted" : ""}</span>
+              <span>{offer.price} HBAR</span>
+            </li>
+          ))}
+        </ul>
+        {listing.status === "active" ? (
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            if (useGame.getState().pending) return;
+            useGame.setState({ pending: true });
+            setBusy(true);
+            setMessage("");
+            void negotiate(listing, minimum).then((updated) => {
+              setListing(updated);
+              setMessage(updated.status === "active" ? "No funded buyer met your minimum. Adjust your minimum to run another round." : "");
+            }).catch((error: Error) => setMessage(error.message))
+              .finally(() => { useGame.setState({ pending: false }); setBusy(false); });
+          }}>
+            <label className="text-sm">Minimum price (HBAR)
+              <input required value={minimum} inputMode="decimal" onChange={(event) => setMinimum(event.target.value)} className="mt-1 block w-40 border border-[#386641] bg-[#07110e] p-2" />
+            </label>
+            <button disabled={busy} className="border border-[#C5FA83] px-3 py-2 text-sm disabled:opacity-50">Negotiate</button>
+          </form>
+        ) : null}
+        {canSettle ? <button className="bg-[#C5FA83] px-3 py-2 text-sm text-[#14231e]" onClick={() => useGame.getState().openConfirm(prepareSettlement(listing))}>Review settlement</button> : null}
+      </> : null}
+      {message ? <p role="status" className="mt-3 text-sm text-[#D4A853]">{message}</p> : null}
+    </Sheet>
+  );
+}
+
+function loadingNotice(busy: boolean) {
+  return busy ? <p role="status" className="mb-3 text-sm text-[#D4A853]">Checking the ledger…</p> : null;
+}
+
 function ConfirmBox() {
   const confirm = useGame((s) => s.confirm);
   const [busy, setBusy] = useState(false);
@@ -560,7 +638,7 @@ function ConfirmBox() {
   if (!confirm) return null;
   return (
     <div className="absolute inset-0 z-30 grid place-items-center bg-[#07110ecc] p-4">
-      <div className="pixel-panel w-full max-w-lg p-5">
+      <div className="pixel-panel max-h-[88dvh] w-full max-w-lg overflow-auto p-5">
         <p className="text-xs uppercase tracking-[0.16em] text-[#D4A853]">Confirm</p>
         <h2 className="mt-2 font-serif text-3xl">{confirm.title}</h2>
         <dl className="mt-4 space-y-2 text-sm">
@@ -574,15 +652,17 @@ function ConfirmBox() {
         <p className="mt-4 text-xs leading-relaxed text-[#d5d0c3]">{confirm.note}</p>
         {error ? <p className="mt-3 text-sm text-[#e7b2a2]">{error}</p> : null}
         <div className="mt-5 flex gap-2">
-          <button type="button" className="border border-[#386641] px-3 py-2 text-xs" onClick={() => useGame.getState().setOverlay(null)}>Back</button>
+          <button type="button" className="border border-[#386641] px-3 py-2 text-xs" disabled={busy} onClick={() => useGame.getState().setOverlay(confirm.action === "settle" ? "broker" : "dialogue")}>Back</button>
           <button
             type="button"
             disabled={busy}
             className="bg-[#C5FA83] px-3 py-2 text-xs text-[#14231e] disabled:opacity-50"
             onClick={() => {
+              if (useGame.getState().pending) return;
+              useGame.setState({ pending: true });
               setBusy(true);
               setError(null);
-              void (confirm.action === "refund" ? authorizeRefund() : settleResale())
+              void (confirm.action === "refund" ? authorizeRefund(confirm.purchaseId) : settleResale(confirm))
                 .then((result) => {
                   useGame.getState().openResult(result);
                   if (!result.ok) return;
@@ -593,7 +673,7 @@ function ConfirmBox() {
                   }
                 })
                 .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Refused."))
-                .finally(() => setBusy(false));
+                .finally(() => { useGame.setState({ pending: false }); setBusy(false); });
             }}
           >
             {busy ? "Working…" : "Authorize"}
@@ -613,7 +693,7 @@ function ResultBox() {
         <p className="text-xs uppercase tracking-[0.16em] text-[#C5FA83]">{result.ok ? "Recorded" : "Stopped"}</p>
         <h2 className="mt-2 font-serif text-3xl">{result.title}</h2>
         <div className="mt-4 space-y-2 text-sm leading-relaxed">
-          {result.lines.map((line) => <p key={line}>{line}</p>)}
+          {result.lines.map((line, index) => <p key={index}>{line}</p>)}
         </div>
         <p className="mt-4 text-xs text-[#D4A853]">{result.network}</p>
         {result.tx ? <p className="mt-2 break-all font-mono text-[11px] text-[#d5d0c3]">{result.tx}</p> : null}
@@ -638,7 +718,7 @@ function PauseBox() {
           <MenuButton onClick={() => setOverlay("settings")}>Settings</MenuButton>
           <MenuButton onClick={() => setOverlay("about")}>About</MenuButton>
           <MenuButton onClick={() => { setPhase("menu"); setOverlay(null); }}>Title</MenuButton>
-          <MenuButton onClick={() => { wipe(); setPhase("menu"); }}>Erase this commander</MenuButton>
+          <MenuButton onClick={() => { if (window.confirm("Erase this commander and local progress? The demo ledger is shared and will keep its history.")) wipe(); }}>Erase this commander</MenuButton>
         </div>
       </div>
     </div>
@@ -679,9 +759,17 @@ function PhoneBox() {
   const save = useGame((s) => s.save);
   const [dash, setDash] = useState<Dashboard | null>(null);
   const [history, setHistory] = useState<Activity[]>([]);
+  const [status, setStatus] = useState("");
   useEffect(() => {
-    if (tab === "wallet") loadWallet().then(setDash).catch(() => setDash(null));
-    if (tab === "history") loadHistory().then(setHistory).catch(() => setHistory([]));
+    setStatus("");
+    if (tab !== "wallet" && tab !== "history") return;
+    let active = true;
+    setStatus("Loading the ledger…");
+    const request = tab === "wallet" ? loadWallet().then((data) => { if (active) setDash(data); })
+      : loadHistory().then((data) => { if (active) setHistory(data); });
+    void request.then(() => { if (active) setStatus(""); })
+      .catch((error: Error) => { if (active) setStatus(error.message); });
+    return () => { active = false; };
   }, [tab]);
   return (
     <Sheet title="Communicator" kicker="Aurelia mesh">
@@ -691,6 +779,7 @@ function PhoneBox() {
         ))}
       </div>
       <div className="mt-4 space-y-2 text-sm">
+        {status ? <p role="status">{status}</p> : null}
         {tab === "messages" ? (save?.notices.length ? save.notices.map((notice) => <p key={notice.id} className="border border-[#386641] px-3 py-2">{notice.text}</p>) : <p>No messages yet.</p>) : null}
         {tab === "missions" ? (
           <>
@@ -720,17 +809,30 @@ function MapBox() {
   const save = useGame((s) => s.save);
   return (
     <Sheet title="Aurelia" kicker="Districts">
-      <div className="grid gap-2">
+      <p className="mb-3 text-sm text-[#d5d0c3]">Walk to a building’s entrance to enter. Sealed districts unlock as you progress.</p>
+      <div className="game-map relative mb-4 overflow-hidden border border-[#386641]" style={{ aspectRatio: `${COLS} / ${ROWS}` }}>
+        {BUILDINGS.map((building) => (
+          <span key={building.id} title={building.name} className="absolute grid place-items-center overflow-hidden border border-[#f7f5e940] text-[8px] font-bold text-[#F7F5E9] sm:text-[10px]"
+            style={{ left: `${building.x / COLS * 100}%`, top: `${building.y / ROWS * 100}%`, width: `${building.w / COLS * 100}%`, height: `${building.h / ROWS * 100}%`, background: `#${building.color.toString(16).padStart(6, "0")}75` }}>
+            {building.id === "hq" ? "HQ" : building.id.toUpperCase()}
+          </span>
+        ))}
+        {save ? (() => {
+          const point = save.place.kind === "city" ? save.place : doorPoint(save.place.id);
+          return <span aria-label="Your position" className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#C5FA83] ring-2 ring-[#14231e]" style={{ left: `${point.x / (COLS * TILE) * 100}%`, top: `${point.y / (ROWS * TILE) * 100}%` }} />;
+        })() : null}
+      </div>
+      <ul aria-label="District status" className="divide-y divide-[#386641]">
         {BUILDINGS.map((building) => {
           const sealed = building.need && !save?.missions[building.need];
           return (
-            <p key={building.id} className="flex items-center justify-between border border-[#386641] px-3 py-2 text-sm">
+            <li key={building.id} className="flex items-center justify-between gap-3 py-2 text-sm">
               <span>{building.name}</span>
-              <span className="text-xs text-[#C5FA83]">{sealed ? "Sealed" : save?.visited.includes(building.id) ? "Visited" : "Open"}</span>
-            </p>
+              <span className="text-xs text-[#d5d0c3]">{sealed ? "Sealed" : save?.visited.includes(building.id) ? "Visited" : "Unvisited"}</span>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </Sheet>
   );
 }
@@ -740,8 +842,11 @@ function EquipBox() {
   const equipCosmetic = useGame((s) => s.equipCosmetic);
   const patch = useGame((s) => s.patch);
   if (!save) return null;
+  const { appearance } = save;
+  const room = save.place.kind === "room" ? save.place.id : "";
+  const updateLook = (change: Partial<Appearance>) => patch((next) => { Object.assign(next.appearance, change); });
   return (
-    <Sheet title="Wardrobe" kicker="Cosmetics are not assets">
+    <Sheet title={room === "barber" ? "Barbershop" : room === "clothier" ? "Clothier" : "Wardrobe"} kicker="Appearance">
       <div className="grid gap-2">
         {save.cosmetics.length === 0 ? <p className="text-sm">Earn pieces by restoring districts.</p> : null}
         {save.cosmetics.map((id) => {
@@ -753,6 +858,11 @@ function EquipBox() {
           );
         })}
       </div>
+      {room !== "barber" ? <div className="mt-4 space-y-3">
+        <IndexPicker label="Outfit" value={appearance.outfit} options={OUTFITS} onChange={(outfit) => updateLook({ outfit })} />
+        <Swatches label="Top colour" colors={CLOTH_COLORS} value={appearance.topColor} onChange={(topColor) => updateLook({ topColor })} />
+        <Swatches label="Bottom colour" colors={CLOTH_COLORS} value={appearance.bottomColor} onChange={(bottomColor) => updateLook({ bottomColor })} />
+      </div> : null}
       <p className="mt-4 text-xs uppercase tracking-[0.14em] text-[#C5FA83]">Hair</p>
       <div className="mt-2 flex flex-wrap gap-2">
         {HAIR.map((label, index) => (
@@ -760,7 +870,10 @@ function EquipBox() {
         ))}
       </div>
       <div className="mt-3">
-        <Swatches label="Colour" colors={HAIR_COLORS} value={save.appearance.hairColor} onChange={(hairColor) => patch((next) => { next.appearance.hairColor = hairColor; })} />
+        <Swatches label="Hair colour" colors={HAIR_COLORS} value={appearance.hairColor} onChange={(hairColor) => updateLook({ hairColor })} />
+      </div>
+      <div className="mt-3">
+        <IndexPicker label="Facial hair" value={appearance.facialHair} options={FACIAL} onChange={(facialHair) => updateLook({ facialHair })} />
       </div>
     </Sheet>
   );
@@ -773,14 +886,14 @@ function StudioBox() {
   return (
     <Sheet title="RECLAIM Studio" kicker="The pass decides who writes">
       <p className="text-sm leading-relaxed">The desk asks the server. A listed pass stays locked. After settlement, only the new owner gets a draft.</p>
-      <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} className="mt-3 h-24 w-full border border-[#386641] bg-[#07110e] p-2 text-sm outline-none" />
+      <textarea aria-label="Draft prompt" maxLength={2000} value={prompt} onChange={(event) => setPrompt(event.target.value)} className="mt-3 h-24 w-full border border-[#386641] bg-[#07110e] p-2 text-sm outline-none" />
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || !prompt.trim()}
         className="mt-3 bg-[#C5FA83] px-3 py-2 text-xs text-[#14231e]"
         onClick={() => {
           setBusy(true);
-          void studioStatus()
+          void studioStatus(prompt)
             .then((result) => setOutput(result.lines.join("\n\n")))
             .catch((error: Error) => setOutput(error.message))
             .finally(() => setBusy(false));
@@ -794,13 +907,14 @@ function StudioBox() {
 }
 
 function Sheet({ title, kicker, children }: { title: string; kicker: string; children: ReactNode }) {
+  const pending = useGame((s) => s.pending);
   return (
     <div className="absolute inset-0 z-30 grid place-items-center bg-[#07110ecc] p-4">
       <div className="pixel-panel max-h-[86vh] w-full max-w-lg overflow-auto p-5">
         <p className="text-xs uppercase tracking-[0.16em] text-[#C5FA83]">{kicker}</p>
         <h2 className="mt-2 font-serif text-3xl">{title}</h2>
         <div className="mt-4">{children}</div>
-        <button type="button" className="mt-5 border border-[#C5FA83] px-3 py-2 text-xs" onClick={() => useGame.getState().setOverlay(null)}>Close</button>
+        <button type="button" className="mt-5 border border-[#C5FA83] px-3 py-2 text-xs" disabled={pending} onClick={() => useGame.getState().setOverlay(null)}>Close</button>
       </div>
     </div>
   );
@@ -840,9 +954,8 @@ function InfoCard() {
 }
 
 function SettingsForm() {
-  const save = useGame((s) => s.save);
+  const settings = useGame((s) => s.settings);
   const setSettings = useGame((s) => s.setSettings);
-  const settings = save?.settings || { music: 0.35, sfx: 0.6, muted: false };
   return (
     <div className="mt-3 space-y-3 text-sm">
       <label className="block">Music
@@ -860,13 +973,17 @@ function SettingsForm() {
   );
 }
 
-function Picker({ label, value, options, display, onChange }: { label: string; value: string; options: string[]; display?: string[]; onChange: (value: string) => void }) {
+function IndexPicker({ label, value, options, onChange }: { label: string; value: number; options: string[]; onChange: (value: number) => void }) {
+  return <Picker label={label} value={value} options={options.map((_, index) => index)} display={options} onChange={onChange} />;
+}
+
+function Picker<T extends string | number>({ label, value, options, display, onChange }: { label: string; value: T; options: T[]; display?: string[]; onChange: (value: T) => void }) {
   return (
     <div>
       <p className="text-xs uppercase tracking-[0.14em] text-[#C5FA83]">{label}</p>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div role="group" aria-label={label} className="mt-2 flex flex-wrap gap-2">
         {options.map((option, index) => (
-          <button key={option} type="button" className={chip(value === option)} onClick={() => onChange(option)}>{display ? display[index] : option}</button>
+          <button key={option} type="button" aria-pressed={value === option} className={chip(value === option)} onClick={() => onChange(option)}>{display ? display[index] : option}</button>
         ))}
       </div>
     </div>
@@ -877,9 +994,9 @@ function Swatches({ label, colors, value, onChange }: { label: string; colors: s
   return (
     <div>
       <p className="text-xs uppercase tracking-[0.14em] text-[#C5FA83]">{label}</p>
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div role="group" aria-label={label} className="mt-2 flex flex-wrap gap-2">
         {colors.map((color, index) => (
-          <button key={color} type="button" aria-label={color} onClick={() => onChange(index)} className="h-6 w-6 border" style={{ background: color, outline: value === index ? "2px solid #C5FA83" : "none" }} />
+          <button key={color} type="button" aria-label={color} aria-pressed={value === index} onClick={() => onChange(index)} className="avatar-swatch h-6 w-6 border" style={{ background: color, outline: value === index ? "2px solid #C5FA83" : "none" }} />
         ))}
       </div>
     </div>
